@@ -1,0 +1,8 @@
+NAME=ZUMY
+TYPE=site
+ID=SUBDOMINIO_CADASTRADO
+MAIN=server.js
+RAM=512
+VERSION=latest
+APT=tools, ffmpeg
+START=npm start
