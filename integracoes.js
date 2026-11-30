@@ -1479,7 +1479,7 @@ export function createIntegrations({
           '--',
           query,
         ],
-        45000
+        75000
       );
 
       const result = JSON.parse(stdout);
