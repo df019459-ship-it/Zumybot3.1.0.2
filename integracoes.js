@@ -39,8 +39,7 @@ function ocultarSegredos(valor, env) {
   for (const segredo of [
     env.GEMINI_API_KEY,
     env.ADMIN_TOKEN,
-    env.YOUTUBE_COOKIES_FILE,
-  ]) { env.YOUTUBE_COOKIES_BASE64,
+    env.YOUTUBE_COOKIES_BASE64,
     if (
       typeof segredo === 'string' &&
       segredo.length > 3
@@ -116,21 +115,39 @@ async function convert({
         'ff92ae',
       ];
 
-      const filter = animated
-        ? colors.map((item, index) =>
-          draw + item +
-          ":enable='between(t," +
-          index / 2 + ',' +
-          (index / 2 + 0.49) +
-          ")'"
-        ).join(',')
-        : draw + 'ffffff';
+            const cookieBase64 = env.YOUTUBE_COOKIES_BASE64?.trim();
 
-      args.push(
-        '-vf',
-        decoration
-          ? decoration + ',' + filter
-          : filter
+      if (cookieBase64) {
+        try {
+          const maxBytes = 1024 * 1024;
+          if (cookieBase64.length > 4 * Math.ceil(maxBytes / 3)) {
+            throw new Error('Cookies acima do limite');
+          }
+
+          const data = Buffer.from(cookieBase64, 'base64');
+          if (
+            !data.length ||
+            data.length > maxBytes ||
+            data.toString('base64') !== cookieBase64
+          ) {
+            throw new Error('Base64 inválido');
+          }
+
+          const content = data.toString('utf8').replace(/^\uFEFF/, '');
+          const header = content.split(/\r?\n/, 1)[0].trim();
+          if (!/^# (?:Netscape HTTP Cookie File|HTTP Cookie File)$/.test(header)) {
+            throw new Error('Formato inválido');
+          }
+
+          const privateCopy = join(folder, 'cookies.txt');
+          await writeFile(privateCopy, content, { mode: 0o600 });
+          common.push('--cookies', privateCopy);
+        } catch {
+          return await reply(
+            'Confira YOUTUBE_COOKIES_BASE64. Use cookies Netscape convertidos para Base64.'
+          );
+        }
+      }
       );
     } else {
       await writeFile(input, data);
