@@ -32,14 +32,43 @@ const trackName = value => String(value || '')
   .replace(/[_|–—-]/g, ' ')
   .replace(/\s+/g, ' ')
   .trim();
-
 function ocultarSegredos(valor, env) {
   let texto = String(valor || '');
 
   for (const segredo of [
     env.GEMINI_API_KEY,
     env.ADMIN_TOKEN,
-        env.YOUTUBE_COOKIES_BASE64,
+    env.YOUTUBE_COOKIES_FILE,
+    env.YOUTUBE_COOKIES_BASE64,
+  ]) {
+    if (typeof segredo === 'string' && segredo.length > 3) {
+      texto = texto.split(segredo).join('[OCULTO]');
+    }
+  }
+
+  return texto
+    .split(/\r?\n/)
+    .filter(linha => !linha.includes('\t'))
+    .join('\n')
+    .replace(/https?:\/\/[^\s"'<>]+/gi, '[URL OCULTA]')
+    .replace(
+      /\b(cookie|authorization|token|api[_-]?key)\s*[:=][^\r\n]*/gi,
+      '$1=[OCULTO]'
+    )
+    .replace(/[A-Za-z0-9_+/=-]{40,}/g, '[DADO OCULTO]')
+    .slice(-2000);
+}
+
+
+  
+    
+    if (
+      typeof segredo === 'string' &&
+      segredo.length > 3
+    ) {
+      texto = texto.split(segredo).join('[OCULTO]');
+    }
+  }
   ]) {
 
       typeof segredo === 'string' &&
