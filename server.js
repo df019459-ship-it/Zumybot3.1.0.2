@@ -1,5 +1,4 @@
 import express from 'express';
-import { instalarPainel } from './painel-discloud.js';
 import pino from 'pino';
 import QRCode from 'qrcode';
 import { randomBytes } from 'node:crypto';
@@ -59,7 +58,15 @@ const adminToken=process.env.ADMIN_TOKEN;
 let status='iniciando',sock=null,qr=null,attempt=0,paused=false;
 let reconnectTimer;
 let pairingInProgress = false;
+const discloudPairingInput = process.env.DISCLOUD_PAIR_NUMBER || '';
+const discloudPairingNumber = discloudPairingInput.replace(/\D/g, '');
+const discloudPairingEnabled = /^55\d{10,11}$/.test(discloudPairingNumber);
+let discloudPairingRequested = false;
+let discloudPairingReset = false;
 const logger=pino({level:process.env.LOG_LEVEL||'info'});
+if (discloudPairingInput && !discloudPairingEnabled) {
+  logger.warn('DISCLOUD_PAIR_NUMBER inválido. Informe 55 + DDD + número da conta do WhatsApp.');
+}
 const limpeza = new Map();
 const limpando = new Set();
 const janelaLimpeza = 24 * 60 * 60_000;
@@ -112,7 +119,7 @@ const handleGroup = createGroupHandler({
   bulkDelete: limparRecentes,
 });
 const protect=(req,res,next)=>{if(!adminToken)return res.status(503).json({error:'Configure ADMIN_TOKEN nas variáveis da aplicação na Discloud'});if(req.get('authorization')!==`Bearer ${adminToken}`)return res.status(401).json({error:'Token incorreto. Use o ADMIN_TOKEN do serviço ZUMYBOT-3.0.'});next()};
-instalarPainel(app);
+app.get('/',(_req,res)=>res.type('html').send(`<html lang="pt-br"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZUMY</title><body style="font:18px system-ui;background:#101a28;color:white;padding:24px"><h1>🤖 ZUMY</h1><p>Status público: <b>${status}</b></p><p>Use /health para conferir a conexão. <a href="/parear" style="color:#8af0bb">Abrir painel de autenticação e configuração</a>.</p></body></html>`));
 app.get('/parear', (_req, res) => {
   const nonce = randomBytes(18).toString('base64');
   res.set({
@@ -508,6 +515,22 @@ async function startConnection() {
   }
 }
 
+async function requestDiscloudPairing(current) {
+  if (!discloudPairingEnabled || discloudPairingRequested || pairingInProgress) return;
+  discloudPairingRequested = true;
+  pairingInProgress = true;
+  try {
+    const code = await current.requestPairingCode(discloudPairingNumber);
+    if (current === sock && status === 'aguardando_pareamento') {
+      logger.warn({ codigoPareamento: code }, 'Use este código temporário em Aparelhos conectados no WhatsApp');
+    }
+  } catch (error) {
+    logger.warn({ code: error.output?.statusCode || error.code }, 'Falha ao gerar código. Reinicie a aplicação para tentar novamente.');
+  } finally {
+    pairingInProgress = false;
+  }
+}
+
 async function connect(){
   status='conectando';const {state,saveCreds}=await useMultiFileAuthState(activeAuthFolder());
   const current=makeWASocket({auth:state,logger:logger.child({module:'baileys'}),printQRInTerminal:false,markOnlineOnConnect:false, syncFullHistory:false});sock=current;
@@ -530,7 +553,12 @@ async function connect(){
   current.ev.on('connection.update',({connection,lastDisconnect,qr:nextQr})=>{
     if(current!==sock)return;
     if(nextQr || connection === "open" || connection === "close") clearTimeout(connectWatchdog);
-    if(nextQr){status='aguardando_pareamento';qr=nextQr;logger.info('QR de pareamento disponível')}
+    if (nextQr) {
+      status = 'aguardando_pareamento';
+      qr = nextQr;
+      logger.info('QR de pareamento disponível');
+      void requestDiscloudPairing(current);
+    }
     if(connection==='open'){connectedAt=Date.now();status='conectado';qr=null;attempt=0;logger.info('ZUMY WhatsApp conectado')}
     if(connection==='close'){
       sock=null;qr=null;
@@ -538,7 +566,19 @@ async function connect(){
       logger.warn({code},'Conexão WhatsApp encerrada');
       if (code === DisconnectReason.loggedOut) {
         status = 'sessao_expirada';
-        logger.warn('Sessão WhatsApp encerrada. Abra /parear e selecione Preparar nova sessão.');
+        if (discloudPairingEnabled && !discloudPairingRequested && !discloudPairingReset) {
+          discloudPairingReset = true;
+          try {
+            prepareNewAuthFolder();
+            status = 'preparando_pareamento';
+            attempt = 0;
+            scheduleReconnect();
+          } catch (error) {
+            logger.error({ code: error.code }, 'Não foi possível criar uma sessão nova. Confira SESSION_DIR.');
+          }
+          return;
+        }
+        logger.warn('Sessão WhatsApp encerrada. Configure DISCLOUD_PAIR_NUMBER na Discloud e reinicie para parear.');
         return;
       }
       if(code===DisconnectReason.connectionReplaced){
