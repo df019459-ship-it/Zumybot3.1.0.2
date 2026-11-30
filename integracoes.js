@@ -39,8 +39,9 @@ function ocultarSegredos(valor, env) {
   for (const segredo of [
     env.GEMINI_API_KEY,
     env.ADMIN_TOKEN,
-    env.YOUTUBE_COOKIES_BASE64,
-    if (
+        env.YOUTUBE_COOKIES_BASE64,
+  ]) {
+
       typeof segredo === 'string' &&
       segredo.length > 3
     ) {
