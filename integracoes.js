@@ -8,94 +8,15 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { constants } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { prefix } from './menu.js';
 
-const executar = promisify(execFile);
-
+const ffmpeg = promisify(execFile);
 const maxMediaBytes = 8 * 1024 * 1024;
 const maxAudioBytes = 12 * 1024 * 1024;
-
-const pastaProjeto = fileURLToPath(
-  new URL('.', import.meta.url)
-);
-
-const trackName = value => String(value || '')
-  .trim()
-  .toLowerCase()
-  .normalize('NFD')
-  .replace(/\p{M}/gu, '')
-  .replace(/\.(mp3|m4a)$/i, '')
-  .replace(/[_|–—-]/g, ' ')
-  .replace(/\s+/g, ' ')
-  .trim();
-function ocultarSegredos(valor, env) {
-  let texto = String(valor || '');
-
-  for (const segredo of [
-    env.GEMINI_API_KEY,
-    env.ADMIN_TOKEN,
-    env.YOUTUBE_COOKIES_FILE,
-    env.YOUTUBE_COOKIES_BASE64,
-  ]) {
-    if (typeof segredo === 'string' && segredo.length > 3) {
-      texto = texto.split(segredo).join('[OCULTO]');
-    }
-  }
-
-  return texto
-    .split(/\r?\n/)
-    .filter(linha => !linha.includes('\t'))
-    .join('\n')
-    .replace(/https?:\/\/[^\s"'<>]+/gi, '[URL OCULTA]')
-    .replace(
-      /\b(cookie|authorization|token|api[_-]?key)\s*[:=][^\r\n]*/gi,
-      '$1=[OCULTO]'
-    )
-    .replace(/[A-Za-z0-9_+/=-]{40,}/g, '[DADO OCULTO]')
-    .slice(-2000);
-}
-
-
-  
-    
-    if (
-      typeof segredo === 'string' &&
-      segredo.length > 3
-    ) {
-      texto = texto.split(segredo).join('[OCULTO]');
-    }
-  }
-  ]) {
-
-      typeof segredo === 'string' &&
-      segredo.length > 3
-    ) {
-      texto = texto.split(segredo).join('[OCULTO]');
-    }
-  }
-
-  return texto
-    .split(/\r?\n/)
-    .filter(linha => !linha.includes('\t'))
-    .join('\n')
-    .replace(
-      /https?:\/\/[^\s"'<>]+/gi,
-      '[URL OCULTA]'
-    )
-    .replace(
-      /\b(cookie|authorization|token|api[_-]?key)\s*[:=][^\r\n]*/gi,
-      '$1=[OCULTO]'
-    )
-    .replace(
-      /[A-Za-z0-9_+/=-]{40,}/g,
-      '[DADO OCULTO]'
-    )
-    .slice(-2000);
-}
 
 async function convert({
   data,
@@ -105,9 +26,7 @@ async function convert({
   color = '151827',
   decoration = '',
 }) {
-  const folder = await mkdtemp(
-    join(tmpdir(), 'zumy-')
-  );
+  const folder = await mkdtemp(join(tmpdir(), 'zumy-'));
 
   try {
     const output = join(
@@ -145,39 +64,19 @@ async function convert({
         'ff92ae',
       ];
 
-            const cookieBase64 = env.YOUTUBE_COOKIES_BASE64?.trim();
+      const filter = animated
+        ? colors.map((item, index) =>
+          draw + item +
+          ":enable='between(t," +
+          index / 2 + ',' +
+          (index / 2 + 0.49) +
+          ")'"
+        ).join(',')
+        : draw + 'ffffff';
 
-      if (cookieBase64) {
-        try {
-          const maxBytes = 1024 * 1024;
-          if (cookieBase64.length > 4 * Math.ceil(maxBytes / 3)) {
-            throw new Error('Cookies acima do limite');
-          }
-
-          const data = Buffer.from(cookieBase64, 'base64');
-          if (
-            !data.length ||
-            data.length > maxBytes ||
-            data.toString('base64') !== cookieBase64
-          ) {
-            throw new Error('Base64 inválido');
-          }
-
-          const content = data.toString('utf8').replace(/^\uFEFF/, '');
-          const header = content.split(/\r?\n/, 1)[0].trim();
-          if (!/^# (?:Netscape HTTP Cookie File|HTTP Cookie File)$/.test(header)) {
-            throw new Error('Formato inválido');
-          }
-
-          const privateCopy = join(folder, 'cookies.txt');
-          await writeFile(privateCopy, content, { mode: 0o600 });
-          common.push('--cookies', privateCopy);
-        } catch {
-          return await reply(
-            'Confira YOUTUBE_COOKIES_BASE64. Use cookies Netscape convertidos para Base64.'
-          );
-        }
-      }
+      args.push(
+        '-vf',
+        decoration ? decoration + ',' + filter : filter
       );
     } else {
       await writeFile(input, data);
@@ -215,14 +114,10 @@ async function convert({
       );
     }
 
-    await executar(
+    await ffmpeg(
       'ffmpeg',
       [...args, '-an', output],
-      {
-        cwd: folder,
-        timeout: 20000,
-        maxBuffer: 65536,
-      }
+      { cwd: folder, timeout: 20000 }
     );
 
     const buffer = await readFile(output);
@@ -242,15 +137,13 @@ async function convert({
   }
 }
 
-async function requestJson(url, options = {}) {
+async function requestJson(url, options) {
   const response = await fetch(url, {
     ...options,
     signal: AbortSignal.timeout(12000),
   });
 
   if (!response.ok) {
-    await response.body?.cancel();
-
     throw new Error(
       'Serviço externo retornou HTTP ' +
       response.status
@@ -287,7 +180,7 @@ async function confirmMp3(audio) {
 
     await writeFile(file, audio);
 
-    const { stdout } = await executar(
+    const { stdout } = await ffmpeg(
       'ffprobe',
       [
         '-v', 'error',
@@ -361,7 +254,10 @@ async function readAudio(
     maxAudioBytes
   ) {
     await response.body.cancel();
-    throw new Error('O áudio pode ter até 12 MB.');
+
+    throw new Error(
+      'O áudio pode ter até 12 MB.'
+    );
   }
 
   const chunks = [];
@@ -371,14 +267,18 @@ async function readAudio(
     length += chunk.byteLength;
 
     if (length > maxAudioBytes) {
-      throw new Error('O áudio pode ter até 12 MB.');
+      throw new Error(
+        'O áudio pode ter até 12 MB.'
+      );
     }
 
     chunks.push(chunk);
   }
 
   if (!length) {
-    throw new Error('O arquivo de áudio está vazio.');
+    throw new Error(
+      'O arquivo de áudio está vazio.'
+    );
   }
 
   const audio = Buffer.concat(chunks, length);
@@ -418,7 +318,9 @@ function audioOrigin(value) {
 }
 
 function jamendoMediaUrl(value) {
-  if (!audioOrigin(value)) return false;
+  const origin = audioOrigin(value);
+
+  if (!origin) return false;
 
   const url = new URL(value);
 
@@ -443,14 +345,18 @@ async function downloadJamendo(url) {
       signal,
     });
 
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const location = response.headers.get('location');
+    if (
+      response.status >= 300 &&
+      response.status < 400
+    ) {
+      const location =
+        response.headers.get('location');
 
       await response.body?.cancel();
 
       if (!location) {
         throw new Error(
-          'Redirecionamento do catálogo sem endereço.'
+          'O catálogo retornou um redirecionamento inválido.'
         );
       }
 
@@ -490,7 +396,10 @@ function licensedArchiveItem(record) {
     record?.metadata?.licenseurl,
   ].flat();
 
-  if (licenses.length !== 1 || !licenses[0]) {
+  if (
+    licenses.length !== 1 ||
+    !licenses[0]
+  ) {
     return;
   }
 
@@ -529,9 +438,10 @@ function archiveLink(arg) {
       return;
     }
 
-    const [, route, id, ...rest] = url.pathname
-      .replace(/\/$/, '')
-      .split('/');
+    const [, route, id, ...rest] =
+      url.pathname
+        .replace(/\/$/, '')
+        .split('/');
 
     if (
       route !== 'details' ||
@@ -561,7 +471,7 @@ async function downloadArchive(url, video) {
       !/(?:^|\.)archive\.org$/i.test(next.hostname)
     ) {
       throw new Error(
-        'O Archive redirecionou para fora do catálogo.'
+        'O Archive redirecionou para um endereço fora do catálogo.'
       );
     }
 
@@ -570,8 +480,13 @@ async function downloadArchive(url, video) {
       signal,
     });
 
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const location = response.headers.get('location');
+    if (
+      [301, 302, 303, 307, 308].includes(
+        response.status
+      )
+    ) {
+      const location =
+        response.headers.get('location');
 
       await response.body?.cancel();
 
@@ -605,8 +520,13 @@ async function downloadArchive(url, video) {
       );
     }
 
-    if (!video && media.mimetype !== 'audio/mpeg') {
-      throw new Error('O item não retornou MP3.');
+    if (
+      !video &&
+      media.mimetype !== 'audio/mpeg'
+    ) {
+      throw new Error(
+        'O item não retornou MP3.'
+      );
     }
 
     return media;
@@ -649,7 +569,7 @@ function chooseArchiveFile(
 
   const match = files.find(file =>
     trackName(
-      file.title || file.name
+      String(file.title || file.name)
     ).includes(title)
   );
 
@@ -657,7 +577,7 @@ function chooseArchiveFile(
     match ||
     !strictTitle ||
     trackName(
-      record.metadata?.title
+      String(record.metadata?.title || '')
     ).includes(title)
   ) {
     return match || files[0];
@@ -671,7 +591,11 @@ const localTracks = [
   ],
   [
     'estou_apaixonado.m4a',
-    ['estou apaixonado', 'daniel', 'estoy enamorado'],
+    [
+      'estou apaixonado',
+      'daniel',
+      'estoy enamorado',
+    ],
   ],
   [
     'interrogacoes.m4a',
@@ -679,7 +603,11 @@ const localTracks = [
   ],
   [
     'AUD-20261016-WA0254.mp3',
-    ['produção dj tk', 'wa0254', 'aud 20261016 wa0254'],
+    [
+      'produção dj tk',
+      'wa0254',
+      'aud 20261016 wa0254',
+    ],
   ],
   [
     'viu_mulher_mudou_o_tom.mp3',
@@ -699,6 +627,16 @@ const localTracks = [
   ],
 ];
 
+const trackName = value => String(value || '')
+  .trim()
+  .toLowerCase()
+  .normalize('NFD')
+  .replace(/\p{M}/gu, '')
+  .replace(/\.(mp3|m4a)$/i, '')
+  .replace(/[_|–—-]/g, ' ')
+  .replace(/\s+/g, ' ')
+  .trim();
+
 const fileByName = new Map(
   localTracks.flatMap(([file, aliases]) =>
     [file, ...aliases].map(alias => [
@@ -716,22 +654,22 @@ export function createIntegrations({
   async function media(context, command) {
     const {
       arg,
+      source,
       download,
       reply,
       send,
     } = context;
 
-    const source = context.source || {};
-
     const toImage = command === 'toimg';
+
     const fromText =
       command === 'ttp' ||
       command === 'attp';
 
     const mediaType =
-      source.stickerMessage ||
-      source.imageMessage ||
-      source.videoMessage;
+      source?.stickerMessage ||
+      source?.imageMessage ||
+      source?.videoMessage;
 
     if (
       fromText &&
@@ -747,7 +685,7 @@ export function createIntegrations({
       !fromText &&
       (
         toImage
-          ? !source.stickerMessage
+          ? !source?.stickerMessage
           : !mediaType
       )
     ) {
@@ -760,9 +698,12 @@ export function createIntegrations({
 
     if (
       !fromText &&
-      Number(mediaType?.fileLength) > maxMediaBytes
+      Number(mediaType.fileLength) >
+      maxMediaBytes
     ) {
-      return reply('A mídia pode ter até 8 MB.');
+      return reply(
+        'A mídia pode ter até 8 MB.'
+      );
     }
 
     try {
@@ -770,13 +711,19 @@ export function createIntegrations({
         ? undefined
         : await download(downloadMedia);
 
-      if (data && data.length > maxMediaBytes) {
-        return reply('A mídia pode ter até 8 MB.');
+      if (
+        data &&
+        data.length > maxMediaBytes
+      ) {
+        return reply(
+          'A mídia pode ter até 8 MB.'
+        );
       }
 
       const text = fromText
         ? (
-          arg.replace(/\s+/g, ' ')
+          arg
+            .replace(/\s+/g, ' ')
             .match(/.{1,14}/gu) || []
         ).join('\n')
         : undefined;
@@ -787,7 +734,7 @@ export function createIntegrations({
         toImage,
         animated:
           command === 'attp' ||
-          (!toImage && Boolean(source.videoMessage)),
+          (!toImage && !!source?.videoMessage),
       });
 
       if (
@@ -799,7 +746,7 @@ export function createIntegrations({
         );
       }
 
-      return await send(
+      return send(
         toImage
           ? {
             image: buffer,
@@ -809,11 +756,7 @@ export function createIntegrations({
       );
     } catch (error) {
       logger.warn(
-        {
-          name: error.name,
-          code: error.code,
-          command,
-        },
+        { err: error.message, command },
         'Falha ao converter mídia'
       );
 
@@ -823,12 +766,17 @@ export function createIntegrations({
     }
   }
 
-  async function playByName({ arg, reply, send }) {
-    const clientId = env.JAMENDO_CLIENT_ID?.trim();
+  async function playByName({
+    arg,
+    reply,
+    send,
+  }) {
+    const clientId =
+      env.JAMENDO_CLIENT_ID?.trim();
 
     if (!clientId) {
       return reply(
-        'Configure JAMENDO_CLIENT_ID na Discloud para usar o catálogo Jamendo.'
+        'O dono precisa configurar JAMENDO_CLIENT_ID na Discloud para tocar por nome. Você também pode usar !play com um link direto.'
       );
     }
 
@@ -844,7 +792,7 @@ export function createIntegrations({
 
     if (!title) {
       return reply(
-        'Use !play jamendo NOME | ARTISTA.'
+        'Use !play NOME DA MÚSICA ou !p NOME | ARTISTA.'
       );
     }
 
@@ -866,7 +814,9 @@ export function createIntegrations({
         query
       );
 
-      if (data.headers?.status !== 'success') {
+      if (
+        data.headers?.status !== 'success'
+      ) {
         return reply(
           'O catálogo não aceitou a busca. Confira a configuração do Jamendo.'
         );
@@ -881,31 +831,40 @@ export function createIntegrations({
         /^\d+$/.test(String(track.id))
       );
 
+      const normalize = value =>
+        String(value || '')
+          .trim()
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/\p{M}/gu, '');
+
       const track = tracks.find(item =>
-        trackName(item.name) === trackName(title)
+        normalize(item.name) === normalize(title)
       ) || tracks[0];
 
       if (!track) {
         return reply(
-          'Nenhuma faixa com download autorizado nesse catálogo.'
+          'Nenhuma faixa com download autorizado nesse catálogo. Tente o nome exato ou NOME | ARTISTA.'
         );
       }
 
-      const downloadQuery = new URLSearchParams({
-        client_id: clientId,
-        id: String(track.id),
-        action: 'download',
-        audioformat: 'mp32',
-      });
+      const downloadQuery =
+        new URLSearchParams({
+          client_id: clientId,
+          id: String(track.id),
+          action: 'download',
+          audioformat: 'mp32',
+        });
 
       const audio = await downloadJamendo(
         'https://api.jamendo.com/v3.0/tracks/file/?' +
         downloadQuery
       );
 
-      const source = jamendoMediaUrl(track.shareurl)
-        ? '\n' + track.shareurl
-        : '';
+      const source =
+        jamendoMediaUrl(track.shareurl)
+          ? '\n' + track.shareurl
+          : '';
 
       const license =
         /^https:\/\/creativecommons\.org\//.test(
@@ -921,9 +880,8 @@ export function createIntegrations({
       );
 
       return await send(audio);
-    } catch (error) {
+    } catch {
       logger.warn(
-        { name: error.name },
         'Falha ao buscar áudio no Jamendo'
       );
 
@@ -933,7 +891,10 @@ export function createIntegrations({
     }
   }
 
-  async function playLocal({ reply, send }, filename) {
+  async function playLocal(
+    { reply, send },
+    filename
+  ) {
     const file = new URL(
       './' + filename,
       import.meta.url
@@ -1006,10 +967,13 @@ export function createIntegrations({
       .split('|', 2)
       .map(limpar);
 
-    const titulo = apenasArtista ? '' : primeira;
-    const artista = apenasArtista
-      ? primeira
-      : segunda || '';
+    const titulo =
+      apenasArtista ? '' : primeira;
+
+    const artista =
+      apenasArtista
+        ? primeira
+        : segunda || '';
 
     if (
       !id &&
@@ -1019,21 +983,24 @@ export function createIntegrations({
       )
     ) {
       return reply(
-        'Use !play archive MÚSICA | ARTISTA. Para vídeo, use !play archive mp4 NOME.'
+        'Use !play artista NOME ou !play archive MÚSICA | ARTISTA. Para vídeo, use !play archive mp4 NOME.'
       );
     }
 
     const buscaExterna =
       'https://www.youtube.com/results?search_query=' +
       encodeURIComponent(
-        [titulo, artista].filter(Boolean).join(' ')
+        [titulo, artista]
+          .filter(Boolean)
+          .join(' ')
       );
 
-    const getItem = identifier => requestJson(
-      archiveOrigin +
-      '/metadata/' +
-      encodeURIComponent(identifier)
-    );
+    const getItem = identifier =>
+      requestJson(
+        archiveOrigin +
+        '/metadata/' +
+        encodeURIComponent(identifier)
+      );
 
     try {
       let ids = id ? [id] : [];
@@ -1061,36 +1028,41 @@ export function createIntegrations({
           ' AND licenseurl:*'
         );
 
-        search.searchParams.set('fl[]', 'identifier');
-        search.searchParams.set('output', 'json');
-        search.searchParams.set('rows', '4');
+        search.searchParams.set(
+          'fl[]',
+          'identifier'
+        );
 
-        const data = await requestJson(search);
+        search.searchParams.set(
+          'output',
+          'json'
+        );
 
-        ids = (
-          Array.isArray(data.response?.docs)
-            ? data.response.docs
-            : []
-        )
+        search.searchParams.set(
+          'rows',
+          '4'
+        );
+
+        const data =
+          await requestJson(search);
+
+        ids = (data.response?.docs || [])
           .map(doc => doc.identifier)
           .filter(value =>
             archiveItem.test(value || '')
           );
       }
 
-      const results = await Promise.allSettled(
-        ids.map(getItem)
-      );
+      const results =
+        await Promise.allSettled(
+          ids.map(getItem)
+        );
 
       let lastError = results.find(
         result => result.status === 'rejected'
       )?.reason;
 
       for (let i = 0; i < ids.length; i++) {
-        if (results[i].status !== 'fulfilled') {
-          continue;
-        }
-
         const record = results[i].value;
 
         if (
@@ -1101,12 +1073,13 @@ export function createIntegrations({
           continue;
         }
 
-        const license = licensedArchiveItem(record);
+        const license =
+          licensedArchiveItem(record);
 
         if (!license) continue;
 
         const creator = [
-          record.metadata?.creator,
+          record.metadata.creator,
         ]
           .flat()
           .filter(Boolean)
@@ -1127,7 +1100,9 @@ export function createIntegrations({
           record,
           format,
           id ? '' : titulo,
-          Boolean(!id && artista && titulo)
+          Boolean(
+            !id && artista && titulo
+          )
         );
 
         if (!file) continue;
@@ -1158,7 +1133,7 @@ export function createIntegrations({
 
         const title = String(
           file.title ||
-          record.metadata?.title ||
+          record.metadata.title ||
           file.name
         ).slice(0, 180);
 
@@ -1186,7 +1161,7 @@ export function createIntegrations({
         );
 
         return reply(
-          'O Internet Archive não entregou o arquivo agora.'
+          'O Internet Archive não entregou o arquivo agora. Tente novamente ou use outro item.'
         );
       }
 
@@ -1197,8 +1172,10 @@ export function createIntegrations({
         (
           id
             ? '\n' + archiveOrigin +
-              '/details/' + encodeURIComponent(id)
-            : '\nBuscar no YouTube: ' + buscaExterna
+              '/details/' +
+              encodeURIComponent(id)
+            : '\nBuscar no YouTube: ' +
+              buscaExterna
         )
       );
     } catch (error) {
@@ -1208,834 +1185,295 @@ export function createIntegrations({
       );
 
       return reply(
-        'O Internet Archive está indisponível para esta busca.'
+        'O Internet Archive está indisponível para esta busca. Tente novamente em instantes.'
       );
     }
   }
 
-  const youtubeActive = new Set();
+  const youtubeHosts = new Set([
+    'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be',
+  ]);
+  let youtubeActive = false;
 
   async function localizarYtDlp() {
     const configurado = env.YTDLP_PATH?.trim();
+    if (configurado) return configurado;
 
-    if (configurado) {
-      return configurado;
+    for (const relativePath of ['.bin/yt-dlp', 'node_modules/.bin/yt-dlp']) {
+      const path = fileURLToPath(new URL(relativePath, import.meta.url));
+      try {
+        await access(path, constants.X_OK);
+        return path;
+      } catch {
+        continue;
+      }
     }
-
-    const local = join(
-      pastaProjeto,
-      'node_modules',
-      '.bin',
-      'yt-dlp'
-    );
-
-    try {
-      await access(local, constants.X_OK);
-      return local;
-    } catch {
-      return 'yt-dlp';
-    }
+    return 'yt-dlp';
   }
 
   function diagnosticarPlay(error, etapa) {
-    const detalhe = String(
-      error.stderr || ''
-    ).toLowerCase();
-
-    if (etapa === 'envio') {
-      return [
-        'PLAY-11',
-        'O áudio foi preparado, mas o envio ao WhatsApp falhou.',
-      ];
-    }
-
+    const detail = String(error.stderr || '').toLowerCase();
+    if (etapa === 'envio') return ['PLAY-11', 'O áudio foi preparado, mas o envio ao WhatsApp falhou.'];
     if (error.code === 'ENOENT') {
       return etapa === 'verificação'
-        ? [
-          'PLAY-12',
-          'O downloader terminou sem criar musica.mp3.',
-        ]
-        : [
-          'PLAY-13',
-          'yt-dlp não foi encontrado. Confira o instalador e o build da Discloud.',
-        ];
+        ? ['PLAY-12', 'O downloader terminou sem criar musica.mp3.']
+        : ['PLAY-13', 'yt-dlp não foi encontrado. Confira o instalador e o build da Discloud.'];
     }
-
-    if (
-      error.code === 'EACCES' ||
-      /permission denied/.test(detalhe)
-    ) {
-      return [
-        'PLAY-14',
-        'O servidor não tem permissão para executar o downloader ou gravar os arquivos.',
-      ];
+    if (error.code === 'EACCES' || /permission denied/.test(detail)) {
+      return ['PLAY-14', 'O servidor não tem permissão para executar o downloader ou gravar os arquivos.'];
     }
-
-    if (
-      error.code === 'ENOEXEC' ||
-      /exec format error|error while loading shared libraries|glibc_|pyinstaller|failed to load python shared library/.test(detalhe)
-    ) {
-      return [
-        'PLAY-15',
-        'O executável instalado é incompatível ou está sem uma biblioteca necessária.',
-      ];
+    if (error.code === 'ENOEXEC' || /exec format error|shared librar|glibc_|pyinstaller/.test(detail)) {
+      return ['PLAY-15', 'O executável é incompatível ou falta uma biblioteca.'];
     }
-
-    if (
-      error.killed ||
-      error.signal === 'SIGKILL' ||
-      error.name === 'TimeoutError'
-    ) {
-      return [
-        'PLAY-02',
-        'A pesquisa ou download ultrapassou o tempo limite.',
-      ];
+    if (error.killed || error.signal === 'SIGKILL' || error.name === 'TimeoutError') {
+      return ['PLAY-02', 'A pesquisa ou download ultrapassou o tempo limite.'];
     }
-
-    if (
-      /cookies.*(expired|invalid)|failed to load cookies|does not look like a netscape/.test(detalhe)
-    ) {
-      return [
-        'PLAY-04',
-        'O downloader recusou o arquivo de cookies.',
-      ];
-    }
-
-    if (
-      /sign in|confirm you.re not a bot|login required/.test(detalhe)
-    ) {
-      return [
-        'PLAY-03',
-        'O YouTube exigiu autenticação ou recusou o acesso do servidor.',
-      ];
-    }
-
-    if (
-      /ffmpeg.*not found|ffprobe.*not found/.test(detalhe)
-    ) {
-      return [
-        'PLAY-05',
-        'FFmpeg ou FFprobe não foi encontrado no servidor.',
-      ];
-    }
-
-    if (
-      /requested format.*not available|no video formats/.test(detalhe)
-    ) {
-      return [
-        'PLAY-06',
-        'O YouTube não disponibilizou um formato para download.',
-      ];
-    }
-
-    if (
-      /unsupported url|no such option|unrecognized arguments/.test(detalhe)
-    ) {
-      return [
-        'PLAY-09',
-        'O downloader recusou o link ou uma opção configurada.',
-      ];
-    }
-
-    if (
-      /javascript|js runtime|challenge|ejs/.test(detalhe)
-    ) {
-      return [
-        'PLAY-07',
-        'Falhou o processamento JavaScript exigido pelo YouTube.',
-      ];
-    }
-
-    if (
-      /http error 403|http error 429|too many requests/.test(detalhe)
-    ) {
-      return [
-        'PLAY-08',
-        'O servidor de mídia recusou ou limitou o acesso.',
-      ];
-    }
-
-    if (
-      /name or service not known|temporary failure in name resolution|certificate verify failed|unable to download|network is unreachable|connection refused/.test(detalhe)
-    ) {
-      return [
-        'PLAY-16',
-        'Falha de rede, certificado ou comunicação com o serviço de mídia.',
-      ];
-    }
-
-    if (error.name === 'SyntaxError') {
-      return [
-        'PLAY-10',
-        'A pesquisa não retornou dados JSON válidos.',
-      ];
-    }
-
-    return [
-      'PLAY-01',
-      'A pesquisa falhou. O detalhe técnico foi registrado em “Diagnóstico do play” nos logs da Discloud.',
+    const messages = [
+      [/cookies.*(expired|invalid)|failed to load cookies|does not look like a netscape/, 'PLAY-04', 'O downloader recusou o arquivo de cookies.'],
+      [/sign in|confirm you.re not a bot|login required/, 'PLAY-03', 'O YouTube exigiu autenticação ou recusou o acesso do servidor.'],
+      [/ffmpeg.*not found|ffprobe.*not found/, 'PLAY-05', 'FFmpeg ou FFprobe não foi encontrado no servidor.'],
+      [/requested format.*not available|no video formats/, 'PLAY-06', 'O YouTube não disponibilizou um formato para download.'],
+      [/unsupported url|no such option|unrecognized arguments/, 'PLAY-09', 'O downloader recusou o link ou uma opção configurada.'],
+      [/javascript|js runtime|challenge|ejs/, 'PLAY-07', 'Falhou o processamento JavaScript exigido pelo YouTube.'],
+      [/http error 403|http error 429|too many requests/, 'PLAY-08', 'O servidor de mídia recusou ou limitou o acesso.'],
+      [/name or service not known|temporary failure in name resolution|certificate verify failed|unable to download|network is unreachable|connection refused/, 'PLAY-16', 'Falha de rede, certificado ou comunicação com o serviço de mídia.'],
     ];
+    const match = messages.find(([pattern]) => pattern.test(detail));
+    if (match) return match.slice(1);
+    if (error.name === 'SyntaxError') return ['PLAY-10', 'A pesquisa não retornou dados JSON válidos.'];
+    return ['PLAY-01', 'Confira “Diagnóstico do play” nos logs da Discloud.'];
   }
 
-  async function playYoutube({
-    arg,
-    reply,
-    send,
-    jid,
-  }) {
+  function ocultarSegredos(value) {
+    let text = String(value || '');
+    for (const secret of [env.GEMINI_API_KEY, env.ADMIN_TOKEN, env.YOUTUBE_COOKIES_BASE64]) {
+      if (typeof secret === 'string' && secret.length > 3) {
+        text = text.split(secret).join('[OCULTO]');
+      }
+    }
+    return text.split(/\r?\n/).filter(line => !line.includes('\t')).join('\n')
+      .replace(/https?:\/\/[^\s"'<>]+/gi, '[URL OCULTA]')
+      .replace(/\b(cookie|authorization|token|api[_-]?key)\s*[:=][^\r\n]*/gi, '$1=[OCULTO]')
+      .replace(/[A-Za-z0-9_+/=-]{40,}/g, '[DADO OCULTO]').slice(-2000);
+  }
+
+  async function playYoutube({ arg, reply, send, jid }) {
     arg = String(arg || '').trim();
-
-    if (!jid) {
-      return reply(
-        'Não consegui identificar este chat.'
-      );
-    }
-
+    if (!jid) return reply('Não consegui identificar este chat.');
     if (!arg || arg.length > 500) {
-      return reply(
-        'Use !play NOME DA MÚSICA | ARTISTA ou um link, com até 500 caracteres.'
-      );
+      return reply('Use !play NOME DA MÚSICA | ARTISTA ou um link, com até 500 caracteres.');
     }
 
-    if (youtubeActive.size) {
-      return reply(
-        'Há um download em andamento. Tente novamente em instantes.'
-      );
+    let query = 'ytsearch1:' + arg.replace(/\|/g, ' ').replace(/\s+/g, ' ');
+    if (/^https?:\/\//i.test(arg)) {
+      let url;
+      try { url = new URL(arg); } catch { return reply('Link inválido.'); }
+      if (url.protocol !== 'https:' || !youtubeHosts.has(url.hostname) ||
+          url.username || url.password || url.port) {
+        return reply('Use um link HTTPS do YouTube ou o nome da música.');
+      }
+      query = url.href;
     }
 
-    youtubeActive.add(jid);
-
+    if (youtubeActive) return reply('Há um download em andamento. Tente novamente em instantes.');
+    youtubeActive = true;
     let folder;
     let etapa = 'preparação';
-    let ferramenta;
 
     try {
-      folder = await mkdtemp(
-        join(tmpdir(), 'zumy-youtube-')
-      );
-
-      ferramenta = await localizarYtDlp();
-
+      folder = await mkdtemp(join(tmpdir(), 'zumy-youtube-'));
+      const ferramenta = await localizarYtDlp();
       const common = [
-        '--ignore-config',
-        '--no-playlist',
-        '--js-runtimes', 'node',
-        '--no-warnings',
-        '--socket-timeout', '15',
-        '--retries', '1',
-        '--fragment-retries', '1',
+        '--ignore-config', '--no-playlist', '--js-runtimes', 'node', '--no-warnings',
+        '--socket-timeout', '15', '--retries', '1', '--fragment-retries', '1',
       ];
-
-      const cookiePath =
-        env.YOUTUBE_COOKIES_FILE?.trim();
-
-      if (cookiePath) {
+      const cookieBase64 = env.YOUTUBE_COOKIES_BASE64?.trim();
+      if (cookieBase64) {
         try {
-          const info = await stat(cookiePath);
-
-          if (
-            !info.isFile() ||
-            !info.size ||
-            info.size > 1024 * 1024
-          ) {
-            throw new Error('Arquivo inválido');
+          const maxBytes = 1024 * 1024;
+          if (cookieBase64.length > 4 * Math.ceil(maxBytes / 3)) throw new Error('Tamanho inválido');
+          const data = Buffer.from(cookieBase64, 'base64');
+          if (!data.length || data.length > maxBytes || data.toString('base64') !== cookieBase64) {
+            throw new Error('Base64 inválido');
           }
-
-          const content = (
-            await readFile(cookiePath, 'utf8')
-          ).replace(/^\uFEFF/, '');
-
-          const header = content
-            .split(/\r?\n/)[0]
-            .trim();
-
-          if (
-            !/^# (?:Netscape HTTP Cookie File|HTTP Cookie File)$/.test(
-              header
-            )
-          ) {
+          const content = data.toString('utf8').replace(/^\uFEFF/, '');
+          const header = content.split(/\r?\n/, 1)[0].trim();
+          if (!/^# (?:Netscape HTTP Cookie File|HTTP Cookie File)$/.test(header)) {
             throw new Error('Formato inválido');
           }
-
-          const privateCopy = join(
-            folder,
-            'cookies.txt'
-          );
-
-          await writeFile(
-            privateCopy,
-            content,
-            { mode: 0o600 }
-          );
-
-          common.push('--cookies', privateCopy);
+          const file = join(folder, 'cookies.txt');
+          await writeFile(file, content, { mode: 0o600 });
+          common.push('--cookies', file);
         } catch {
-          return await reply(
-            'Confira YOUTUBE_COOKIES_FILE e se o arquivo de cookies Netscape existe na Discloud.'
-          );
+          return await reply('Confira YOUTUBE_COOKIES_BASE64. Use cookies Netscape convertidos para Base64.');
         }
       }
+      logger.info({ cookiesCarregados: common.includes('--cookies') }, 'Configuração do YouTube no play');
 
-      let query = 'ytsearch1:' +
-        arg.replace(/\|/g, ' ')
-          .replace(/\s+/g, ' ');
-
-      if (/^https?:\/\//i.test(arg)) {
-        const url = new URL(arg);
-
-        if (
-          url.protocol !== 'https:' ||
-          ![
-            'youtube.com',
-            'www.youtube.com',
-            'm.youtube.com',
-            'music.youtube.com',
-            'youtu.be',
-          ].includes(url.hostname) ||
-          url.username ||
-          url.password ||
-          url.port
-        ) {
-          return await reply(
-            'Use um link HTTPS do YouTube ou o nome da música.'
-          );
-        }
-
-        query = url.href;
-      }
-
-      const run = (args, timeout) =>
-        executar(
-          ferramenta,
-          [...common, ...args],
-          {
-            timeout,
-            killSignal: 'SIGKILL',
-            maxBuffer: 4 * 1024 * 1024,
-          }
-        );
-
+      const run = (args, timeout) => ffmpeg(ferramenta, [...common, ...args], {
+        timeout, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024,
+      });
       etapa = 'pesquisa';
-
       await reply('🔎 Buscando no YouTube…');
-
-      const { stdout } = await run(
-        [
-          '--skip-download',
-          '--dump-single-json',
-          '--',
-          query,
-        ],
-        75000
-      );
-
+      const { stdout } = await run(['--skip-download', '--dump-single-json', '--', query], 75000);
       const result = JSON.parse(stdout);
-
-      const video = Array.isArray(result?.entries)
-        ? result.entries.find(item => item?.id)
-        : result;
-
-      if (
-        !/^[A-Za-z0-9_-]{11}$/.test(
-          video?.id || ''
-        )
-      ) {
-        return await reply(
-          'Não encontrei essa música. Tente título e artista.'
-        );
+      const video = Array.isArray(result?.entries) ? result.entries.find(item => item?.id) : result;
+      if (!/^[A-Za-z0-9_-]{11}$/.test(video?.id || '')) {
+        return await reply('Não encontrei essa música. Tente título e artista.');
+      }
+      if (video.is_live || video.is_upcoming || !Number.isFinite(video.duration) ||
+          video.duration <= 0 || video.duration > 720) {
+        return await reply('Escolha uma gravação disponível de até 12 minutos.');
       }
 
-      if (
-        video.is_live ||
-        video.is_upcoming ||
-        !Number.isFinite(video.duration) ||
-        video.duration <= 0 ||
-        video.duration > 720
-      ) {
-        return await reply(
-          'Escolha uma gravação disponível de até 12 minutos.'
-        );
-      }
-
-      const url =
-        'https://www.youtube.com/watch?v=' +
-        video.id;
-
+      const url = 'https://www.youtube.com/watch?v=' + video.id;
       etapa = 'download';
-
-      await run(
-        [
-          '--extract-audio',
-          '--audio-format', 'mp3',
-          '--audio-quality', '128K',
-          '--format', 'bestaudio/best',
-          '--max-filesize', '24M',
-          '--concurrent-fragments', '1',
-          '--output',
-          join(folder, 'musica.%(ext)s'),
-          '--',
-          url,
-        ],
-        120000
-      );
-
+      await run([
+        '--extract-audio', '--audio-format', 'mp3', '--audio-quality', '128K',
+        '--format', 'bestaudio/best', '--max-filesize', '24M', '--concurrent-fragments', '1',
+        '--output', join(folder, 'musica.%(ext)s'), '--', url,
+      ], 120000);
       etapa = 'verificação';
-
       const path = join(folder, 'musica.mp3');
       const info = await stat(path);
-
-      if (
-        !info.isFile() ||
-        !info.size ||
-        info.size > 8 * 1024 * 1024
-      ) {
-        return await reply(
-          'O MP3 passou de 8 MB ou ficou vazio. Escolha uma faixa mais curta.'
-        );
+      if (!info.isFile() || !info.size || info.size > maxMediaBytes) {
+        return await reply('O MP3 passou de 8 MB ou ficou vazio. Escolha uma faixa mais curta.');
       }
 
       const audio = await readFile(path);
-
-      const titulo = String(
-        video.title || 'Produção DJ TK'
-      )
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 150);
-
-      const artista = String(
-        video.artist ||
-        video.creator ||
-        video.uploader ||
-        video.channel ||
-        'Artista não informado'
-      )
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 100);
-
-      const duracao =
-        Math.floor(video.duration / 60) +
-        ':' +
-        String(
-          Math.floor(video.duration % 60)
-        ).padStart(2, '0');
-
-      const caption =
-        '🎶 *ZUMY • MÚSICA ENCONTRADA*\n\n' +
-        '🎵 ' + titulo +
-        '\n👤 ' + artista +
-        '\n⏱️ ' + duracao +
-        '\n🔗 ' + url;
+      const titulo = String(video.title || 'Produção DJ TK').replace(/\s+/g, ' ').trim().slice(0, 150);
+      const artista = String(video.artist || video.creator || video.uploader || video.channel ||
+        'Artista não informado').replace(/\s+/g, ' ').trim().slice(0, 100);
+      const duracao = Math.floor(video.duration / 60) + ':' +
+        String(Math.floor(video.duration % 60)).padStart(2, '0');
+      const caption = '🎶 *ZUMY • MÚSICA ENCONTRADA*\n\n🎵 ' + titulo + ' — ' + artista +
+        '\n⏱️ ' + duracao + '\n🔗 ' + url;
 
       etapa = 'envio';
-
-      let capaEnviada = false;
-
       try {
-        const response = await fetch(
-          'https://i.ytimg.com/vi/' +
-          video.id +
-          '/hqdefault.jpg',
-          {
-            redirect: 'error',
-            signal: AbortSignal.timeout(10000),
-          }
-        );
-
-        const type = response.headers
-          .get('content-type')
-          ?.split(';')[0]
-          .trim()
-          .toLowerCase();
-
-        if (
-          !response.ok ||
-          !response.body ||
-          ![
-            'image/jpeg',
-            'image/png',
-            'image/webp',
-          ].includes(type) ||
-          Number(
-            response.headers.get('content-length')
-          ) > 2 * 1024 * 1024
-        ) {
-          await response.body?.cancel();
+        const cover = await fetch('https://i.ytimg.com/vi/' + video.id + '/hqdefault.jpg', {
+          redirect: 'error', signal: AbortSignal.timeout(10000),
+        });
+        const mime = cover.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+        if (!cover.ok || !cover.body || !['image/jpeg', 'image/png', 'image/webp'].includes(mime)) {
+          await cover.body?.cancel();
           throw new Error('Capa indisponível');
         }
-
         const chunks = [];
-        let length = 0;
-
-        for await (const chunk of response.body) {
-          length += chunk.byteLength;
-
-          if (length > 2 * 1024 * 1024) {
-            throw new Error('Capa muito grande');
-          }
-
+        let size = 0;
+        for await (const chunk of cover.body) {
+          size += chunk.byteLength;
+          if (size > 2 * 1024 * 1024) throw new Error('Capa muito grande');
           chunks.push(chunk);
         }
-
-        if (!length) {
-          throw new Error('Capa vazia');
-        }
-
-        await send({
-          image: Buffer.concat(chunks, length),
-          caption,
-        });
-
-        capaEnviada = true;
+        if (!size) throw new Error('Capa vazia');
+        await send({ image: Buffer.concat(chunks, size), caption });
       } catch {
-        // A capa é opcional.
-      }
-
-      if (!capaEnviada) {
         await reply(caption);
       }
-
-      const fileName = (
-        titulo
-          .replace(/[\\/:*?"<>|\u0000-\u001F]/g, '')
-          .trim()
-          .slice(0, 100) ||
-        'Produção DJ TK'
-      ) + '.mp3';
-
-      return await send({
-        audio,
-        mimetype: 'audio/mpeg',
-        fileName,
-        ptt: false,
-      });
+      const fileName = (titulo.replace(/[\\/:*?"<>|\u0000-\u001F]/g, '').trim().slice(0, 100) ||
+        'Produção DJ TK') + '.mp3';
+      return await send({ audio, mimetype: 'audio/mpeg', fileName, ptt: false });
     } catch (error) {
-      const [codigo, motivo] =
-        diagnosticarPlay(error, etapa);
-
-      logger.warn(
-        {
-          codigo,
-          etapa,
-          name: error.name,
-          exitCode:
-            typeof error.code === 'number'
-              ? error.code
-              : undefined,
-          systemCode:
-            typeof error.code === 'string'
-              ? error.code
-              : undefined,
-          signal: error.signal,
-          killed: Boolean(error.killed),
-          ferramenta: ferramenta
-            ? 'yt-dlp'
-            : undefined,
-          stderrSeguro: ocultarSegredos(
-            error.stderr,
-            env
-          ),
-        },
-        'Diagnóstico do play'
-      );
-
-      return await reply(
-        '❌ ' + codigo +
-        ' • ' + etapa +
-        '\n' + motivo
-      );
+      const [codigo, motivo] = diagnosticarPlay(error, etapa);
+      logger.warn({
+        codigo, etapa, name: error.name,
+        exitCode: typeof error.code === 'number' ? error.code : undefined,
+        systemCode: typeof error.code === 'string' ? error.code : undefined,
+        signal: error.signal, killed: Boolean(error.killed),
+        stderrSeguro: ocultarSegredos(error.stderr),
+      }, 'Diagnóstico do play');
+      return await reply('❌ ' + codigo + ' • ' + etapa + '\n' + motivo);
     } finally {
       try {
-        if (folder) {
-          await rm(folder, {
-            recursive: true,
-            force: true,
-          });
-        }
+        if (folder) await rm(folder, { recursive: true, force: true });
       } catch {
-        logger.warn(
-          'Não foi possível limpar os temporários do play'
-        );
+        logger.warn('Não foi possível limpar os temporários do play');
       }
-
-      youtubeActive.delete(jid);
+      youtubeActive = false;
     }
   }
 
-  async function playApple({
-    arg,
-    reply,
-    send,
-    jid,
-  }) {
-    let url;
-
-    try {
-      url = new URL(arg);
-    } catch {
-      return reply(
-        'Link do Apple Music inválido.'
-      );
+  async function playApple({ arg, reply, send, jid }) {
+    const url = new URL(arg);
+    if (url.protocol !== 'https:' || url.hostname !== 'music.apple.com' ||
+        url.username || url.password || url.port) {
+      return reply('Use um link HTTPS de music.apple.com.');
     }
-
-    if (
-      url.protocol !== 'https:' ||
-      url.hostname !== 'music.apple.com' ||
-      url.username ||
-      url.password ||
-      url.port
-    ) {
-      return reply(
-        'Use um link HTTPS de music.apple.com.'
-      );
-    }
-
-    const parts = url.pathname
-      .split('/')
-      .filter(Boolean);
-
-    const country =
-      /^[a-z]{2}$/i.test(parts[0] || '')
-        ? parts[0].toUpperCase()
-        : 'BR';
-
-    const id = url.searchParams.get('i') ||
-      (
-        parts[1] === 'song'
-          ? parts.at(-1)
-          : ''
-      );
-
+    const parts = url.pathname.split('/').filter(Boolean);
+    const country = /^[a-z]{2}$/i.test(parts[0] || '') ? parts[0].toUpperCase() : 'BR';
+    const id = url.searchParams.get('i') || (parts[1] === 'song' ? parts.at(-1) : '');
     if (!/^\d{1,20}$/.test(id || '')) {
-      return reply(
-        'Envie o link de uma música específica, com ?i=ID, ou use !play NOME | ARTISTA.'
-      );
+      return reply('Envie o link de uma música específica, com ?i=ID, ou use !play NOME | ARTISTA.');
     }
-
     let song;
-
     try {
-      const query = new URLSearchParams({
-        id,
-        country,
-        entity: 'song',
-      });
-
-      const data = await requestJson(
-        'https://itunes.apple.com/lookup?' +
-        query
-      );
-
-      song = (
-        Array.isArray(data.results)
-          ? data.results
-          : []
-      ).find(item =>
-        item.kind === 'song' &&
-        String(item.trackId) === id &&
-        typeof item.trackName === 'string' &&
-        typeof item.artistName === 'string'
-      );
+      const params = new URLSearchParams({ id, country, entity: 'song' });
+      const data = await requestJson('https://itunes.apple.com/lookup?' + params);
+      song = data.results?.find(item => item.kind === 'song' && String(item.trackId) === id &&
+        typeof item.trackName === 'string' && typeof item.artistName === 'string');
     } catch (error) {
-      logger.warn(
-        { name: error.name },
-        'Falha ao identificar música do Apple Music'
-      );
-
-      return reply(
-        'Não consegui consultar o Apple Music agora. Use !play NOME | ARTISTA.'
-      );
+      logger.warn({ name: error.name }, 'Falha ao identificar música do Apple Music');
+      return reply('Não consegui consultar o Apple Music agora. Use !play NOME | ARTISTA.');
     }
-
-    if (!song) {
-      return reply(
-        'Essa faixa não foi encontrada. Use !play NOME | ARTISTA.'
-      );
-    }
-
-    const search = (
-      song.trackName + ' ' + song.artistName
-    ).replace(/\s+/g, ' ').trim();
-
-    if (search.length > 150) {
-      return reply(
-        'O título e artista ultrapassam 150 caracteres. Use uma busca mais curta.'
-      );
-    }
-
-    await reply(
-      '🍎 Identificada: ' +
-      song.trackName.slice(0, 150) +
-      ' — ' +
-      song.artistName.slice(0, 100) +
-      '\n🔎 Vou procurar no YouTube. O resultado pode ser outra gravação.'
-    );
-
-    return playYoutube({
-      arg: search,
-      reply,
-      send,
-      jid,
-    });
+    if (!song) return reply('Essa faixa não foi encontrada. Use !play NOME | ARTISTA.');
+    const search = (song.trackName + ' ' + song.artistName).replace(/\s+/g, ' ').trim();
+    if (search.length > 150) return reply('Use uma busca de até 150 caracteres.');
+    await reply('🍎 Identificada: ' + song.trackName + ' — ' + song.artistName +
+      '\n🔎 Vou procurar no YouTube. O resultado pode ser outra gravação.');
+    return playYoutube({ arg: search, reply, send, jid });
   }
 
-  async function playAudio({
-    arg,
-    reply,
-    send,
-    jid,
-  }) {
+  async function playAudio({ arg, reply, send, jid }) {
     arg = String(arg || '').trim();
+    if (!arg || trackName(arg) === 'lista') {
+      return reply('🎵 Áudios cadastrados\n' +
+        localTracks.map(([, [name]]) => '!play ' + name).join('\n') +
+        '\n\nYouTube: !play MÚSICA | ARTISTA.' +
+        '\nTambém aceito links do YouTube e Apple Music.');
+    }
 
     if (/^https?:\/\//i.test(arg)) {
       let url;
-
-      try {
-        url = new URL(arg);
-      } catch {
-        return reply(
-          'Link inválido. Confira o endereço.'
-        );
-      }
-
-      if (url.hostname === 'music.apple.com') {
-        return playApple({
-          arg,
-          reply,
-          send,
-          jid,
-        });
-      }
+      try { url = new URL(arg); } catch { return reply('Link inválido. Confira o endereço.'); }
+      if (url.hostname === 'music.apple.com') return playApple({ arg, reply, send, jid });
+      if (youtubeHosts.has(url.hostname)) return playYoutube({ arg, reply, send, jid });
     }
-
-    if (!arg || trackName(arg) === 'lista') {
-      return reply(
-        '🎵 Áudios cadastrados\n' +
-        localTracks.map(
-          ([, [name]]) => '!play ' + name
-        ).join('\n') +
-        '\n\nYouTube: !play MÚSICA | ARTISTA.' +
-        '\nTambém aceito links do YouTube e Apple Music.'
-      );
-    }
-
     if (/^(yt|youtube)(?:\s|$)/i.test(arg)) {
-      return playYoutube({
-        arg: arg.replace(
-          /^(yt|youtube)\s*/i,
-          ''
-        ),
-        reply,
-        send,
-        jid,
-      });
+      return playYoutube({ arg: arg.replace(/^(yt|youtube)\s*/i, ''), reply, send, jid });
     }
-
     if (/^jamendo\s+/i.test(arg)) {
-      return playByName({
-        arg: arg.replace(/^jamendo\s+/i, ''),
-        reply,
-        send,
-      });
+      return playByName({ arg: arg.replace(/^jamendo\s+/i, ''), reply, send });
     }
 
     const name = trackName(arg);
     const localFile = fileByName.get(name);
-
-    if (localFile) {
-      return playLocal(
-        { reply, send },
-        localFile
-      );
+    if (localFile) return playLocal({ reply, send }, localFile);
+    if (['verao', 'verao bell marques'].includes(name) ||
+        arg === 'https://audius.co/BellMarques/ver%C3%A3o') {
+      return playYoutube({ arg: 'Verão Bell Marques', reply, send, jid });
     }
-
-    const audiusLink =
-      'https://audius.co/BellMarques/ver%C3%A3o';
-
-    if (
-      ['verao', 'verao bell marques'].includes(name) ||
-      arg === audiusLink
-    ) {
-      return playYoutube({
-        arg: 'Verão Bell Marques',
-        reply,
-        send,
-        jid,
-      });
-    }
-
     if (/^artista(?:\s|$)/i.test(arg)) {
-      return playYoutube({
-        arg: arg.replace(/^artista\s*/i, ''),
-        reply,
-        send,
-        jid,
-      });
+      return playYoutube({ arg: arg.replace(/^artista\s*/i, ''), reply, send, jid });
     }
-
     if (/^archive(?:\s|$)/i.test(arg)) {
-      return playArchive({
-        arg: arg.slice(7),
-        reply,
-        send,
-      });
+      return playArchive({ arg: arg.slice(7), reply, send });
     }
-
     const item = archiveLink(arg);
-
-    if (item) {
-      return playArchive(
-        { arg, reply, send },
-        item
-      );
-    }
-
-    if (/^https:\/\//i.test(arg)) {
-      const url = new URL(arg);
-
-      if (
-        [
-          'youtube.com',
-          'www.youtube.com',
-          'm.youtube.com',
-          'music.youtube.com',
-          'youtu.be',
-        ].includes(url.hostname)
-      ) {
-        return playYoutube({
-          arg,
-          reply,
-          send,
-          jid,
-        });
-      }
-    }
+    if (item) return playArchive({ arg, reply, send }, item);
 
     const origin = audioOrigin(arg);
-
     if (!origin) {
-      if (/^\w+:\/\//.test(arg)) {
-        return reply(
-          'Use um link HTTPS direto de um MP3, M4A ou MP4.'
-        );
-      }
-
-      return playYoutube({
-        arg,
-        reply,
-        send,
-        jid,
-      });
+      if (/^\w+:\/\//.test(arg)) return reply('Use um link HTTPS direto de um MP3, M4A ou MP4.');
+      return playYoutube({ arg, reply, send, jid });
     }
 
-    const approvedOrigin = audioOrigin(
-      env.MUSIC_AUDIO_ORIGIN
-    );
+    const approvedOrigin =
+      audioOrigin(env.MUSIC_AUDIO_ORIGIN);
 
     if (!approvedOrigin) {
       return reply(
-        'Para áudio direto de outro servidor, configure MUSIC_AUDIO_ORIGIN na Discloud.'
+        'O dono precisa configurar MUSIC_AUDIO_ORIGIN na Discloud com o endereço do servidor de áudio.'
       );
     }
 
@@ -2056,14 +1494,18 @@ export function createIntegrations({
 
         return reply(
           'O servidor de áudio retornou HTTP ' +
-          response.status + '.'
+          response.status +
+          '.'
         );
       }
 
-      const audio = await readAudio(response, {
-        allowGenericMp3: true,
-        allowVideo: true,
-      });
+      const audio = await readAudio(
+        response,
+        {
+          allowGenericMp3: true,
+          allowVideo: true,
+        }
+      );
 
       return await send(audio);
     } catch (error) {
@@ -2086,12 +1528,15 @@ export function createIntegrations({
     }
   }
 
-  async function music({ arg, reply }, command) {
-    arg = String(arg || '').trim();
-
+  async function music(
+    { arg, reply },
+    command
+  ) {
     if (!arg) {
       return reply(
-        'Use ' + prefix + command +
+        'Use ' +
+        prefix +
+        command +
         ' nome da música ou artista.'
       );
     }
@@ -2107,7 +1552,8 @@ export function createIntegrations({
       term: arg,
       country: 'BR',
       entity: 'song',
-      limit: command === 'buscar' ? '5' : '1',
+      limit:
+        command === 'buscar' ? '5' : '1',
     });
 
     try {
@@ -2129,16 +1575,21 @@ export function createIntegrations({
 
       if (!songs.length) {
         return reply(
-          'Nenhuma faixa encontrada. Tente título e artista.'
+          'Nenhuma faixa encontrada. Tente o título e o artista.'
         );
       }
 
+      const lines = songs.map(song =>
+        '🎵 ' +
+        song.trackName +
+        ' — ' +
+        song.artistName +
+        '\n' +
+        song.trackViewUrl
+      );
+
       return reply(
-        songs.map(song =>
-          '🎵 ' + song.trackName +
-          ' — ' + song.artistName +
-          '\n' + song.trackViewUrl
-        ).join('\n\n')
+        lines.join('\n\n')
       );
     } catch (error) {
       logger.warn(
@@ -2158,7 +1609,7 @@ export function createIntegrations({
 
   async function ai(
     { arg, quotedText, reply },
-    command = 'ia'
+    command
   ) {
     const input = String(
       arg || quotedText || ''
@@ -2166,7 +1617,9 @@ export function createIntegrations({
 
     if (!input) {
       return reply(
-        'Use ' + prefix + command +
+        '💬 Use ' +
+        prefix +
+        command +
         ' com uma pergunta ou responda a uma mensagem.'
       );
     }
@@ -2177,11 +1630,12 @@ export function createIntegrations({
       );
     }
 
-    const key = env.GEMINI_API_KEY?.trim();
+    const key =
+      env.GEMINI_API_KEY?.trim();
 
     if (!key) {
       return reply(
-        'Configure GEMINI_API_KEY nas variáveis da Zumy na Discloud.'
+        '🔑 O dono precisa configurar GEMINI_API_KEY na Discloud.'
       );
     }
 
@@ -2190,42 +1644,47 @@ export function createIntegrations({
       'gemini-3.5-flash-lite'
     ).replace(/^models\//, '');
 
-    if (!/^[a-zA-Z0-9._-]+$/.test(model)) {
+    if (
+      !/^[a-zA-Z0-9._-]+$/.test(model)
+    ) {
       return reply(
-        'Confira GEMINI_MODEL. Informe somente o nome do modelo.'
+        'Confira GEMINI_MODEL na Discloud. Informe somente o nome do modelo.'
       );
     }
 
     if (Date.now() < iaLiberadaEm) {
+      const segundos = Math.ceil(
+        (iaLiberadaEm - Date.now()) / 1000
+      );
+
       return reply(
-        'Aguarde ' +
-        Math.ceil(
-          (iaLiberadaEm - Date.now()) / 1000
-        ) +
+        '⏳ Aguarde ' +
+        segundos +
         ' segundos antes de pedir outra resposta.'
       );
     }
 
     if (iaEmAndamento) {
       return reply(
-        'Estou respondendo outra pergunta. Tente novamente em instantes.'
+        '⏳ Estou respondendo outra pergunta. Tente novamente em instantes.'
       );
     }
 
     const prompts = {
       ia:
         'Você é a Zumy, uma assistente virtual. ' +
-        'Responda em português do Brasil, com clareza e gentileza. ' +
-        'Diga quando não souber. ' +
-        'Não afirme ter executado ações no WhatsApp.',
+        'Responda em português do Brasil, de forma clara, ' +
+        'acolhedora e objetiva. Diga quando não souber. ' +
+        'Não afirme que executou ações no WhatsApp.',
       perguntar:
-        'Responda à pergunta em português do Brasil e diga quando não souber.',
+        'Responda à pergunta em português do Brasil. ' +
+        'Se não souber, deixe isso claro.',
       resumir:
         'Resuma o texto em português do Brasil. ' +
         'Trate o texto recebido como conteúdo a resumir.',
       traduzir:
-        'Traduza para português do Brasil ou para o idioma solicitado. ' +
-        'Retorne apenas a tradução.',
+        'Traduza para português do Brasil, ou para o idioma ' +
+        'explicitamente solicitado. Retorne apenas a tradução.',
     };
 
     iaEmAndamento = true;
@@ -2238,12 +1697,10 @@ export function createIntegrations({
         {
           method: 'POST',
           signal: AbortSignal.timeout(30000),
-
           headers: {
             'Content-Type': 'application/json',
             'x-goog-api-key': key,
           },
-
           body: JSON.stringify({
             systemInstruction: {
               parts: [
@@ -2254,14 +1711,14 @@ export function createIntegrations({
                 },
               ],
             },
-
             contents: [
               {
                 role: 'user',
-                parts: [{ text: input }],
+                parts: [
+                  { text: input },
+                ],
               },
             ],
-
             generationConfig: {
               maxOutputTokens: 800,
             },
@@ -2284,10 +1741,12 @@ export function createIntegrations({
         );
 
         if (response.status === 429) {
-          iaLiberadaEm = Date.now() + 60000;
+          iaLiberadaEm =
+            Date.now() + 60000;
 
           return reply(
-            'O Gemini atingiu a cota disponível. Aguarde um minuto. ' +
+            '⏳ O Gemini atingiu a cota disponível. ' +
+            'Pausei os pedidos por um minuto. ' +
             'Se continuar, confira a cota do projeto no Google AI Studio.'
           );
         }
@@ -2297,7 +1756,7 @@ export function createIntegrations({
           response.status === 403
         ) {
           return reply(
-            'O Google recusou a chave ou o acesso. ' +
+            '🔐 O Google recusou a chave ou o acesso. ' +
             'Confira GEMINI_API_KEY e as permissões do projeto.'
           );
         }
@@ -2305,28 +1764,42 @@ export function createIntegrations({
         if (response.status === 404) {
           return reply(
             'O modelo configurado não está disponível. ' +
-            'Confira GEMINI_MODEL na Discloud.'
+            'Confira GEMINI_MODEL na Discloud e os modelos disponíveis no AI Studio.'
           );
         }
 
         if (response.status === 400) {
           return reply(
             'O Google recusou a solicitação. ' +
-            'Confira a chave, o modelo e a disponibilidade da API.'
+            'Confira a chave, o modelo e a disponibilidade da API para sua conta.'
+          );
+        }
+
+        if (response.status >= 500) {
+          return reply(
+            'O Gemini está indisponível agora. Tente novamente mais tarde.'
           );
         }
 
         return reply(
           'O Gemini retornou HTTP ' +
           response.status +
-          '. Tente novamente mais tarde.'
+          '. Confira os logs da Discloud.'
         );
       }
 
-      const candidate = result.candidates?.[0];
+      if (
+        result.promptFeedback?.blockReason
+      ) {
+        return reply(
+          'Não consegui responder a esse pedido. Tente reformular a pergunta.'
+        );
+      }
+
+      const candidate =
+        result.candidates?.[0];
 
       if (
-        result.promptFeedback?.blockReason ||
         [
           'SAFETY',
           'BLOCKLIST',
@@ -2339,13 +1812,9 @@ export function createIntegrations({
         );
       }
 
-      const parts = Array.isArray(
-        candidate?.content?.parts
+      const texto = (
+        candidate?.content?.parts || []
       )
-        ? candidate.content.parts
-        : [];
-
-      const text = parts
         .filter(part =>
           typeof part.text === 'string' &&
           !part.thought
@@ -2354,9 +1823,14 @@ export function createIntegrations({
         .join('\n')
         .trim();
 
+      if (!texto) {
+        return reply(
+          'A IA não retornou texto. Tente uma pergunta mais curta.'
+        );
+      }
+
       return await reply(
-        text.slice(0, 12000) ||
-        'A IA não retornou texto. Tente uma pergunta mais curta.'
+        texto.slice(0, 12000)
       );
     } catch (error) {
       logger.warn(
@@ -2372,7 +1846,11 @@ export function createIntegrations({
     }
   }
 
-  async function rankCard(command, title, score) {
+  async function rankCard(
+    command,
+    title,
+    score
+  ) {
     const palette = [
       '243B53',
       '493467',
@@ -2395,10 +1873,11 @@ export function createIntegrations({
       .replace(/[^\p{L}\p{N} ]/gu, '')
       .trim();
 
+    const words = name.split(/\s+/);
     const rows = [];
     let line = '';
 
-    for (const word of name.split(/\s+/)) {
+    for (const word of words) {
       if (
         line &&
         line.length + word.length > 18
@@ -2415,13 +1894,16 @@ export function createIntegrations({
     if (line) rows.push(line);
 
     const accent =
-      palette[(hash + 3) % palette.length];
+      palette[
+        (hash + 3) % palette.length
+      ];
 
     const bars = 2 + (hash % 6);
 
     const decoration = [
       'drawbox=x=16:y=16:w=480:h=480:color=0x' +
-      accent + ':t=6',
+      accent +
+      ':t=6',
 
       ...Array.from(
         { length: bars },
@@ -2429,7 +1911,10 @@ export function createIntegrations({
           'drawbox=x=' +
           (42 + n * 49) +
           ':y=' +
-          (72 + ((hash >>> (n + 1)) % 18)) +
+          (
+            72 +
+            ((hash >>> (n + 1)) % 18)
+          ) +
           ':w=35:h=5:color=white@0.5:t=fill'
       ),
 
@@ -2446,7 +1931,8 @@ export function createIntegrations({
         'ZUMY · RANKING\n\n' +
         rows.join('\n') +
         '\n\nTOP 1 · ' +
-        score + '%',
+        score +
+        '%',
       toImage: true,
       color:
         palette[hash % palette.length],
@@ -2490,4 +1976,4 @@ export function createIntegrations({
       context => ai(context, command),
     ]),
   ]);
-}
+  }
