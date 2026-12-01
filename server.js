@@ -9,6 +9,7 @@ import { createGroupHandler, identidadePrivada } from './grupos.js';
 import { ownerName, ownerNumber, prefix } from './menu.js';
 import { chamouZumy } from './voz.js';
 import * as baileys from '@whiskeysockets/baileys';
+
 const app=express();app.use(express.json({ limit: '16kb' }));
 const port=Number(process.env.PORT||3000);
 const folder=process.env.SESSION_DIR||'./session';mkdirSync(folder,{recursive:true});
@@ -532,8 +533,33 @@ async function requestDiscloudPairing(current) {
 }
 
 async function connect(){
-  status='conectando';const {state,saveCreds}=await useMultiFileAuthState(activeAuthFolder());
-  const current=makeWASocket({auth:state,logger:logger.child({module:'baileys'}),printQRInTerminal:false,markOnlineOnConnect:false, syncFullHistory:false});sock=current;
+  status = 'conectando';
+  const { state, saveCreds } = await useMultiFileAuthState(activeAuthFolder());
+  let version;
+  try {
+    const result = await baileys.fetchLatestWaWebVersion?.({ timeout: 8000 });
+    if (result?.isLatest && Array.isArray(result.version) &&
+        result.version.length === 3 && result.version.every(Number.isSafeInteger)) {
+      version = result.version;
+    }
+  } catch {
+    logger.warn('Não foi possível consultar a versão atual do WhatsApp Web');
+  }
+
+  logger.info(
+    { version: version?.join('.') ?? 'padrão do Baileys' },
+    'Versão WhatsApp Web da ZUMY'
+  );
+
+  const current = makeWASocket({
+    ...(version ? { version } : {}),
+    auth: state,
+    logger: logger.child({ module: 'baileys' }),
+    printQRInTerminal: false,
+    markOnlineOnConnect: false,
+    syncFullHistory: false,
+  });
+  sock = current;
   const connectWatchdog = setTimeout(() => {
     if (current !== sock || status !== 'conectando') return;
     logger.warn('Conexão demorou mais de 75 segundos; tentando novamente com a sessão salva');
