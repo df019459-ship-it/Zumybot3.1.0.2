@@ -8,7 +8,7 @@ import makeWASocket, { useMultiFileAuthState, DisconnectReason, downloadMediaMes
 import { createGroupHandler, identidadePrivada } from './grupos.js';
 import { ownerName, ownerNumber, prefix } from './menu.js';
 import { chamouZumy } from './voz.js';
-
+import * as baileys from '@whiskeysockets/baileys';
 const app=express();app.use(express.json({ limit: '16kb' }));
 const port=Number(process.env.PORT||3000);
 const folder=process.env.SESSION_DIR||'./session';mkdirSync(folder,{recursive:true});
