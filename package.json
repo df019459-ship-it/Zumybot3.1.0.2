@@ -9,7 +9,7 @@
     "node": ">=20"
   },
   "dependencies": {
-  import * as baileys from '@whiskeysockets/baileys';
+    "@whiskeysockets/baileys": "^6.7.21",
     "express": "^4.21.2",
     "pino": "^9.6.0",
     "qrcode": "1.5.4"
