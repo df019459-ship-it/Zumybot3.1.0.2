@@ -1,0 +1,23 @@
+ZUMY WhatsApp — atualização do !play
+
+Este pacote complementa o projeto do ZUMY WhatsApp. Substitua os arquivos
+integracoes.js e youtube.js na mesma pasta onde eles já estão e reinicie
+a aplicação. Preserve o restante do projeto, incluindo o package.json,
+a configuração e a sessão do WhatsApp.
+
+Para enviar o link, use:
+!play https://www.youtube.com/watch?v=ZIiQ1jMqhVM
+
+Para enviar uma cópia que você tem autorização para distribuir, use:
+!play mp3 https://www.youtube.com/watch?v=ZIiQ1jMqhVM
+!play mp4 https://www.youtube.com/watch?v=ZIiQ1jMqhVM
+
+Cadastre a cópia na pasta dados/youtube na raiz de execução. Para esse
+link, o arquivo deve se chamar ZIiQ1jMqhVM.mp3 ou ZIiQ1jMqhVM.mp4.
+O limite é 16 MB. Se YOUTUBE_MEDIA_DIR estiver configurada, use essa
+pasta. O comando envia as cópias cadastradas. Busca por nome exige
+YOUTUBE_API_KEY.
+
+Se a prévia do link falhar por falta de link-preview-js, rode
+npm install link-preview-js no projeto completo e publique as alterações
+do package.json e do arquivo de lock, se o projeto usar npm.
