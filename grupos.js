@@ -422,7 +422,17 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     },
     ...groupSettings.commands,
     ...community.commands,
-    p: integrations.play,
+    play: context => {
+  const { arg, reply, send } = context;
+  const pesquisa = /^(?:yt|youtube)\s+/i;
+  const link = /^(?:(?:mp3|mp4)\s+)?https:\/\/(?:(?:www\.|m\.|music\.)?youtube\.com|youtu\.be)\//i;
+
+  if (pesquisa.test(arg) || link.test(arg)) {
+    return playYoutube(arg.replace(pesquisa, ''), reply, send);
+  }
+  return integrations.play(context);
+},
+p: context => handlers.play(context),
     programar: agendaDiaria.programar,
     mensagem: agendaDiaria.mensagem,
     antifanta: ({ arg, settings, update, reply }) => {
