@@ -1,16 +1,18 @@
 import { execFile } from 'node:child_process';
 import {
+  access,
   mkdtemp,
   readFile,
   rm,
   stat,
   writeFile,
 } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { prefix } from './menu.js';
-import { criarPlay } from './youtube.js';
 
 const ffmpeg = promisify(execFile);
 const maxMediaBytes = 8 * 1024 * 1024;
@@ -1191,10 +1193,178 @@ export function createIntegrations({
   const youtubeHosts = new Set([
     'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be',
   ]);
-  const youtubePlay = criarPlay(env);
+  let youtubeActive = false;
 
-  function playYoutube({ arg, reply, send }) {
-    return youtubePlay(arg, reply, send);
+  async function localizarYtDlp() {
+    const configurado = env.YTDLP_PATH?.trim();
+    if (configurado) return configurado;
+
+    for (const relativePath of ['.bin/yt-dlp', 'node_modules/.bin/yt-dlp']) {
+      const path = fileURLToPath(new URL(relativePath, import.meta.url));
+      try {
+        await access(path, constants.X_OK);
+        return path;
+      } catch {
+        continue;
+      }
+    }
+    return 'yt-dlp';
+  }
+
+  function diagnosticarPlay(error, etapa) {
+    const detail = String(error.stderr || '').toLowerCase();
+    if (etapa === 'envio') return ['PLAY-11', 'O áudio foi preparado, mas o envio ao WhatsApp falhou.'];
+    if (error.code === 'ENOENT') {
+      return etapa === 'verificação'
+        ? ['PLAY-12', 'O downloader terminou sem criar musica.mp3.']
+        : ['PLAY-13', 'yt-dlp não foi encontrado. Confira o instalador e o build da Discloud.'];
+    }
+    if (error.code === 'EACCES' || /permission denied/.test(detail)) {
+      return ['PLAY-14', 'O servidor não tem permissão para executar o downloader ou gravar os arquivos.'];
+    }
+    if (error.code === 'ENOEXEC' || /exec format error|shared librar|glibc_|pyinstaller/.test(detail)) {
+      return ['PLAY-15', 'O executável é incompatível ou falta uma biblioteca.'];
+    }
+    if (error.killed || error.signal === 'SIGKILL' || error.name === 'TimeoutError') {
+      return ['PLAY-02', 'A pesquisa ou download ultrapassou o tempo limite.'];
+    }
+    const messages = [
+      [/cookies.*(expired|invalid)|failed to load cookies|does not look like a netscape/, 'PLAY-04', 'O downloader recusou o arquivo de cookies.'],
+      [/sign in|confirm you.re not a bot|login required/, 'PLAY-03', 'O YouTube exigiu autenticação ou recusou o acesso do servidor.'],
+      [/ffmpeg.*not found|ffprobe.*not found/, 'PLAY-05', 'FFmpeg ou FFprobe não foi encontrado no servidor.'],
+      [/requested format.*not available|no video formats/, 'PLAY-06', 'O YouTube não disponibilizou um formato para download.'],
+      [/unsupported url|no such option|unrecognized arguments/, 'PLAY-09', 'O downloader recusou o link ou uma opção configurada.'],
+      [/javascript|js runtime|challenge|ejs/, 'PLAY-07', 'Falhou o processamento JavaScript exigido pelo YouTube.'],
+      [/http error 403|http error 429|too many requests/, 'PLAY-08', 'O servidor de mídia recusou ou limitou o acesso.'],
+      [/name or service not known|temporary failure in name resolution|certificate verify failed|unable to download|network is unreachable|connection refused/, 'PLAY-16', 'Falha de rede, certificado ou comunicação com o serviço de mídia.'],
+    ];
+    const match = messages.find(([pattern]) => pattern.test(detail));
+    if (match) return match.slice(1);
+    if (error.name === 'SyntaxError') return ['PLAY-10', 'A pesquisa não retornou dados JSON válidos.'];
+    return ['PLAY-01', 'Confira “Diagnóstico do play” nos logs da Discloud.'];
+  }
+
+  function ocultarSegredos(value) {
+    let text = String(value || '');
+    for (const secret of [env.GEMINI_API_KEY, env.ADMIN_TOKEN, env.YOUTUBE_COOKIES_BASE64]) {
+      if (typeof secret === 'string' && secret.length > 3) {
+        text = text.split(secret).join('[OCULTO]');
+      }
+    }
+    return text.split(/\r?\n/).filter(line => !line.includes('\t')).join('\n')
+      .replace(/https?:\/\/[^\s"'<>]+/gi, '[URL OCULTA]')
+      .replace(/\b(cookie|authorization|token|api[_-]?key)\s*[:=][^\r\n]*/gi, '$1=[OCULTO]')
+      .replace(/[A-Za-z0-9_+/=-]{40,}/g, '[DADO OCULTO]').slice(-2000);
+  }
+
+  async function playYoutube({ arg, reply, send, jid }) {
+    arg = String(arg || '').trim();
+    if (!jid) return reply('Não consegui identificar este chat.');
+    if (!arg || arg.length > 500) {
+      return reply('Use !play NOME DA MÚSICA | ARTISTA ou um link, com até 500 caracteres.');
+    }
+
+    let query = 'ytsearch1:' + arg.replace(/\|/g, ' ').replace(/\s+/g, ' ');
+    if (/^https?:\/\//i.test(arg)) {
+      let url;
+      try { url = new URL(arg); } catch { return reply('Link inválido.'); }
+      if (url.protocol !== 'https:' || !youtubeHosts.has(url.hostname) ||
+          url.username || url.password || url.port) {
+        return reply('Use um link HTTPS do YouTube ou o nome da música.');
+      }
+      query = url.href;
+    }
+
+    if (youtubeActive) return reply('Há um download em andamento. Tente novamente em instantes.');
+    youtubeActive = true;
+    let folder;
+    let etapa = 'preparação';
+
+    try {
+      folder = await mkdtemp(join(tmpdir(), 'zumy-youtube-'));
+      const ferramenta = await localizarYtDlp();
+      const common = [
+        '--ignore-config', '--no-playlist', '--js-runtimes', 'node', '--no-warnings',
+        '--socket-timeout', '15', '--retries', '1', '--fragment-retries', '1',
+      ];
+      const cookieBase64 = env.YOUTUBE_COOKIES_BASE64?.trim();
+      if (cookieBase64) {
+        try {
+          const maxBytes = 1024 * 1024;
+          if (cookieBase64.length > 4 * Math.ceil(maxBytes / 3)) throw new Error('Tamanho inválido');
+          const data = Buffer.from(cookieBase64, 'base64');
+          if (!data.length || data.length > maxBytes || data.toString('base64') !== cookieBase64) {
+            throw new Error('Base64 inválido');
+          }
+          const content = data.toString('utf8').replace(/^\uFEFF/, '');
+          const header = content.split(/\r?\n/, 1)[0].trim();
+          if (!/^# (?:Netscape HTTP Cookie File|HTTP Cookie File)$/.test(header)) {
+            throw new Error('Formato inválido');
+          }
+          const file = join(folder, 'cookies.txt');
+          await writeFile(file, content, { mode: 0o600 });
+          common.push('--cookies', file);
+        } catch {
+          return await reply('Confira YOUTUBE_COOKIES_BASE64. Use cookies Netscape convertidos para Base64.');
+        }
+      }
+      logger.info({ cookiesCarregados: common.includes('--cookies') }, 'Configuração do YouTube no play');
+
+      const run = (args, timeout) => ffmpeg(ferramenta, [...common, ...args], {
+        timeout, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024,
+      });
+      etapa = 'pesquisa';
+      await reply('🔎 Buscando no YouTube…');
+      const { stdout } = await run(['--skip-download', '--dump-single-json', '--', query], 75000);
+      const result = JSON.parse(stdout);
+      const video = Array.isArray(result?.entries) ? result.entries.find(item => item?.id) : result;
+      if (!/^[A-Za-z0-9_-]{11}$/.test(video?.id || '')) {
+        return await reply('Não encontrei essa música. Tente título e artista.');
+      }
+      if (video.is_live || video.is_upcoming || !Number.isFinite(video.duration) ||
+          video.duration <= 0 || video.duration > 720) {
+        return await reply('Escolha uma gravação disponível de até 12 minutos.');
+      }
+
+      const url = 'https://www.youtube.com/watch?v=' + video.id;
+      etapa = 'download';
+      await run([
+        '--extract-audio', '--audio-format', 'mp3', '--audio-quality', '128K',
+        '--format', 'bestaudio/best', '--max-filesize', '24M', '--concurrent-fragments', '1',
+        '--output', join(folder, 'musica.%(ext)s'), '--', url,
+      ], 120000);
+      etapa = 'verificação';
+      const path = join(folder, 'musica.mp3');
+      const info = await stat(path);
+      if (!info.isFile() || !info.size || info.size > maxMediaBytes) {
+        return await reply('O MP3 passou de 8 MB ou ficou vazio. Escolha uma faixa mais curta.');
+      }
+
+      const audio = await readFile(path);
+      const titulo = String(video.title || 'Produção DJ TK').replace(/\s+/g, ' ').trim().slice(0, 150);
+      const artista = String(video.artist || video.creator || video.uploader || video.channel ||
+        'Artista não informado').replace(/\s+/g, ' ').trim().slice(0, 100);
+      const fileName = (titulo.replace(/[\\/:*?"<>|\u0000-\u001F]/g, '').trim().slice(0, 100) ||
+        'Produção DJ TK') + '.mp3';
+      return await send({ audio, mimetype: 'audio/mpeg', fileName, ptt: false });
+    } catch (error) {
+      const [codigo, motivo] = diagnosticarPlay(error, etapa);
+      logger.warn({
+        codigo, etapa, name: error.name,
+        exitCode: typeof error.code === 'number' ? error.code : undefined,
+        systemCode: typeof error.code === 'string' ? error.code : undefined,
+        signal: error.signal, killed: Boolean(error.killed),
+        stderrSeguro: ocultarSegredos(error.stderr),
+      }, 'Diagnóstico do play');
+      return await reply('❌ ' + codigo + ' • ' + etapa + '\n' + motivo);
+    } finally {
+      try {
+        if (folder) await rm(folder, { recursive: true, force: true });
+      } catch {
+        logger.warn('Não foi possível limpar os temporários do play');
+      }
+      youtubeActive = false;
+    }
   }
 
   async function playApple({ arg, reply, send, jid }) {
@@ -1233,7 +1403,6 @@ export function createIntegrations({
       return reply('🎵 Áudios cadastrados\n' +
         localTracks.map(([, [name]]) => '!play ' + name).join('\n') +
         '\n\nYouTube: !play MÚSICA | ARTISTA.' +
-        '\n!play mp3 ou !play mp4 envia uma cópia cadastrada.' +
         '\nTambém aceito links do YouTube e Apple Music.');
     }
 
@@ -1242,9 +1411,6 @@ export function createIntegrations({
       try { url = new URL(arg); } catch { return reply('Link inválido. Confira o endereço.'); }
       if (url.hostname === 'music.apple.com') return playApple({ arg, reply, send, jid });
       if (youtubeHosts.has(url.hostname)) return playYoutube({ arg, reply, send, jid });
-    }
-    if (/^(mp3|mp4)(?:\s|$)/i.test(arg)) {
-      return playYoutube({ arg, reply, send });
     }
     if (/^(yt|youtube)(?:\s|$)/i.test(arg)) {
       return playYoutube({ arg: arg.replace(/^(yt|youtube)\s*/i, ''), reply, send, jid });
