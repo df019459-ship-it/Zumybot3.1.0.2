@@ -304,7 +304,7 @@ export function createCommunity({ config, integrations, env, logger, responderVo
   async function rank(ctx, key) {
     const data = stats(ctx.jid);
     const now = horario(ctx.now ?? Date.now(), zone).date;
-    let candidates = [...ctx.members];
+    let candidates = [...new Set(ctx.members.filter(Boolean))];
     const orientation = ['rankgay', 'ranklesbica'].includes(key);
     if (orientation) {
       const opt = ctx.settings.rankOpt?.[key] || [];
@@ -326,7 +326,7 @@ export function createCommunity({ config, integrations, env, logger, responderVo
       }
     }
     const rows = candidates.map(id => [id, real ? amount(data[id], key, now) : randomInt(1, 101)])
-      .filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
+      .filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 10);
     if (!rows.length) return ctx.reply(ctx.settings.communitySync
       ? 'Ainda não há atividade registrada para este ranking.'
       : 'Sem atividade registrada. Um administrador pode ativar com !sync.');

@@ -3,6 +3,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { botName, categoryCommands, menu, normalizeCommand, ownerName, ownerNumber, prefix, sections } from './menu.js';
 import { createGames } from './jogos.js';
+import { criarPlay } from './play.js';
 import { createIntegrations } from './integracoes.js';
 import { chamouZumy, criarVoz, estilosVoz } from './voz.js';
 import { createGroupSettings, extraAdmin, createCommunity, communityAdmin } from './config-grupo.js';
@@ -64,7 +65,7 @@ function readSettings(folder) {
 }
 
 const flags = {
-  antilink: 'Links de convite do WhatsApp de participantes comuns são apagados.',
+  antilink: 'Links HTTP/HTTPS, www e convites de participantes comuns são apagados; o bot tenta remover o infrator.',
   antispam: 'Apaga repetições idênticas a partir da quarta mensagem em 10 segundos.',
   antivizu: 'Apaga mídias de visualização única de participantes comuns sem abrir o conteúdo.',
   antigaviao: 'Avisa quando um participante menciona mais de três pessoas na mesma mensagem.',
@@ -348,6 +349,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
   const lastCommand = new Map();
   const games = createGames();
   const integrations = createIntegrations({ downloadMedia, logger, env });
+  const playYoutube = criarPlay(env, fetch, prefix + 'play');
   const responderVoz = criarVoz({
     env, logger, gerar: generateVoice,
     perguntar: arg => integrations.ia({ arg, reply: resposta => resposta }, 'ia'),
@@ -362,7 +364,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
   const security = Object.fromEntries(Object.entries(flags).map(([name, description]) => [
     name,
     ({ arg, jid, reply, settings }) => {
-      const action = arg.toLowerCase();
+      const action = ({ '1': 'on', '0': 'off' })[arg.toLowerCase()] || arg.toLowerCase();
       if (action === 'status') return reply('!' + name + ': ' + (settings[name] ? 'on' : 'off') + '\n' + description);
       if (!['on', 'off'].includes(action)) return reply('Use ' + prefix + name + ' on, off ou status.\n' + description);
       config.save(jid, { ...settings, [name]: action === 'on' });
@@ -422,17 +424,10 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     },
     ...groupSettings.commands,
     ...community.commands,
-    play: context => {
-  const { arg, reply, send } = context;
-  const pesquisa = /^(?:yt|youtube)\s+/i;
-  const link = /^(?:(?:mp3|mp4)\s+)?https:\/\/(?:(?:www\.|m\.|music\.)?youtube\.com|youtu\.be)\//i;
-
-  if (pesquisa.test(arg) || link.test(arg)) {
-    return playYoutube(arg.replace(pesquisa, ''), reply, send);
-  }
-  return integrations.play(context);
-},
-p: context => handlers.play(context),
+    play: ({ arg, reply, send }) => playYoutube(arg,
+      texto => reply(texto, { narrar: false }),
+      midia => send(midia, { narrar: false, citar: false })),
+    p: context => handlers.play(context),
     programar: agendaDiaria.programar,
     mensagem: agendaDiaria.mensagem,
     antifanta: ({ arg, settings, update, reply }) => {
@@ -492,10 +487,20 @@ p: context => handlers.play(context),
     if (!Object.hasOwn(handlers, name)) throw new Error('Comando sem implementação: /' + name);
   }
 
-  async function moderate({ sock, msg, jid, actor, text, content, settings, isAdmin, botAdmin, mentions, reply }) {
+  async function moderate({ sock, msg, jid, actor, text, content, settings, isAdmin, botAdmin, mentions, reply, update }) {
     if (isAdmin || msg.key.fromMe) return false;
     let reason = groupSettings.mediaReason(settings, content, text);
-    if (settings.antilink && /\bchat\.whatsapp\.com\/[\w-]+/i.test(text)) reason = 'link de convite';
+    const linkProibido = (settings.antilink || settings.antilinkhard) && /(?:https?:\/\/|www\.|\bchat\.whatsapp\.com\/)[^\s]+/i.test(text);
+    if (linkProibido && actor && botAdmin === true) {
+      try { await sock.sendMessage(jid, { delete: msg.key }); }
+      catch (error) { logger.warn({ code: error.code }, 'Falha ao apagar link'); }
+      try {
+        const result = await sock.groupParticipantsUpdate(jid, [actor], 'remove');
+        await sock.sendMessage(jid, { text: Number(result?.[0]?.status) === 200
+          ? '🛡️ Participante removido por enviar link proibido.' : '🛡️ WhatsApp não confirmou a remoção por link.' });
+      } catch (error) { logger.warn({ code: error.code }, 'Falha ao remover por link'); }
+      return true;
+    }
     if (settings.antivizu && (content.viewOnceMessage || content.viewOnceMessageV2 || content.viewOnceMessageV2Extension ||
       content.imageMessage?.viewOnce || content.videoMessage?.viewOnce || content.audioMessage?.viewOnce)) reason = 'mídia de visualização única';
     if (actor && settings.antispam && text && !text.startsWith(prefix)) {
@@ -556,7 +561,7 @@ p: context => handlers.play(context),
     request = request
       .replace(/^previs[aã]o do tempo(?=\s|$)/i, 'previsaodotempo')
       .replace(/^data e hora(?=\s|$)/i, 'dataehora')
-      .replace(/^rank mentiroso(?=\s|$)/i, 'rankmentiroso')
+      .replace(/^rank (gay|lesbica|mentiroso)(?=\s|$)/i, 'rank$1')
       .replace(/^(atividades|inativos)[✅❌]/i, '$1')
       .replace(/^(ban|banfake|tirardalista|tirardalistar|listanegra|listanegram|liberarcastigo|tliberarcastogo)(?=@)/i, '$1 ')
       .replace(/^(autorepro|aurorepro|autorepo|antiporno)([01])(?=\s|$)/i, '$1 $2');
@@ -567,13 +572,13 @@ p: context => handlers.play(context),
     const aliases = {
       tliberarcastogo: 'liberarcastigo', liberarcastogo: 'liberarcastigo', listanegram: 'listanegra',
       listanranca: 'listabranca', atifanta: 'antifanta', tirardalistar: 'tirardalista', aurorepro: 'autorepro',
-      autorepo: 'autorepro', autodowload: 'autodownload', rankdodia: 'rankdia',
+      autorepo: 'autorepro', autodowload: 'autodownload', rankdodia: 'rankdia', antipornografia: 'antiporno',
     };
     const command = Object.hasOwn(aliases, rawCommand) ? aliases[rawCommand] : rawCommand;
     const arg = match?.[2]?.trim() || '';
     if (msg.key.fromMe && (outgoing.has(jid + ':' + msg.key.id) || pendingReplies.has(jid + ':' + text))) return;
     let narrou = false;
-    const falaAtiva = (usaPrefixo || Boolean(request)) && !['totag', 'testarvoz'].includes(command);
+    const falaAtiva = (usaPrefixo || Boolean(request)) && !['totag', 'testarvoz', 'play', 'p'].includes(command);
     const update = changes => config.save(jid, { ...config.get(jid), ...changes });
     const voz = { jid, text, settings, update,
       send: (message, options) => send(message, { ...options, narrar: false }),
@@ -671,7 +676,7 @@ p: context => handlers.play(context),
       bot.isAdmin === true || bot.isSuperAdmin === true : undefined;
     if ((settings.antiporno || settings.castigos?.[actor]) &&
         await community.restricted({ sock, msg, jid, actor, content, text, isAdmin, botAdmin, settings })) return;
-    if (activeSecurity && await moderate({ sock, msg, jid, actor, text, content, settings, isAdmin, botAdmin, mentions, reply })) return;
+    if (activeSecurity && await moderate({ sock, msg, jid, actor, text, content, settings, isAdmin, botAdmin, mentions, reply, update })) return;
     const timestamp = Number(msg.messageTimestamp);
     if (settings.communitySync && !msg.key.fromMe && actor && (!timestamp || Date.now() - timestamp * 1000 < 120000) &&
         (text || content.imageMessage || content.videoMessage || content.audioMessage || content.stickerMessage || content.documentMessage)) {
