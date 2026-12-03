@@ -368,11 +368,28 @@ export function criarPlay(
 
       if (!midia.buffer) {
         try {
-          midia = await baixar(
-            binario,
-            id,
-            formato,
-            link
+          
+if (!midia.buffer) {
+  try {
+    midia = await baixar(
+      binario,
+      id,
+      formato,
+      link,
+      cookies
+    );
+
+  } catch (erro) {
+    console.error('[ZUMY PLAY] Erro no download:', {
+      formato,
+      codigo: erro.code,
+      stderr: String(erro.stderr || '').slice(-6000)
+    });
+
+    return enviar(diagnosticoDownload(erro));
+  }
+}
+
           );
 
         } catch (erro) {
