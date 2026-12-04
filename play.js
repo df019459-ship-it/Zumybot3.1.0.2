@@ -61,7 +61,11 @@ async function arquivoLocal(pasta, id, formato) {
   }
 }
 
-async function baixar(binario, id, formato, link) {
+async function baixar(binario, id, formato, link, cookies) {
+  if (cookies) {
+    const info = await stat(cookies).catch(() => null);
+    if (!info?.isFile() || !info.size) throw Object.assign(new Error("Arquivo de autenticação inválido"), { code: "COOKIES_INVALID" });
+  }
   const pasta = await mkdtemp(
     resolve(tmpdir(), 'zumy-play-')
   );
@@ -82,6 +86,7 @@ async function baixar(binario, id, formato, link) {
 
     await executar(binario, [
       '--ignore-config',
+      ...(cookies ? ['--cookies', cookies] : []),
       '--no-playlist',
       '--no-progress',
       '--js-runtimes', 'node',
@@ -112,6 +117,7 @@ async function baixar(binario, id, formato, link) {
 
 function diagnosticoDownload(erro) {
   const detalhe = String(erro.stderr || erro.message || '');
+  if (erro.code === 'COOKIES_INVALID') return '⚠️ Arquivo de autenticação não encontrado ou inválido.';
 
   if (erro.code === 'ENOENT') {
     return '⚠️ O yt-dlp não está instalado.';
@@ -167,6 +173,8 @@ export function criarPlay(
 
   const binario =
     env.YTDLP_PATH?.trim() || 'yt-dlp';
+
+  const cookies = env.YOUTUBE_COOKIES_PATH?.trim() ? resolve(env.YOUTUBE_COOKIES_PATH.trim()) : null;
 
   let ocupado = false;
   let proximaBusca = 0;
@@ -339,8 +347,14 @@ export function criarPlay(
 
       // Envia a capa antes da mídia.
       try {
+        const respostaCapa = await consultar(capa, { signal: AbortSignal.timeout(10000) });
+        if (!respostaCapa.ok) throw new Error('HTTP ' + respostaCapa.status);
+        const imagem = Buffer.from(await respostaCapa.arrayBuffer());
+        if (imagem.length > 2 * 1024 * 1024 || imagem.length < 4 || imagem[0] !== 255 || imagem[1] !== 216 || imagem[2] !== 255) {
+          throw new Error('Capa não é JPEG válido ou excede 2 MB');
+        }
         await enviarMidia({
-          image: { url: capa },
+          image: imagem,
           caption: legenda
         });
       } catch (erro) {
@@ -368,37 +382,12 @@ export function criarPlay(
 
       if (!midia.buffer) {
         try {
-          
-if (!midia.buffer) {
-  try {
-    midia = await baixar(
-      binario,
-      id,
-      formato,
-      link,
-      cookies
-    );
-
-  } catch (erro) {
-    console.error('[ZUMY PLAY] Erro no download:', {
-      formato,
-      codigo: erro.code,
-      stderr: String(erro.stderr || '').slice(-6000)
-    });
-
-    return enviar(diagnosticoDownload(erro));
-  }
-}
-
-          );
-
+          midia = await baixar(binario, id, formato, link, cookies);
         } catch (erro) {
           console.error('[ZUMY PLAY] Erro no download:', {
-            formato,
-            codigo: erro.code,
-            stderr: String(erro.stderr || '').slice(-6000)
+            formato, nome: erro.name, codigo: erro.code,
+            motivo: diagnosticoDownload(erro), sinal: erro.signal
           });
-
           return enviar(diagnosticoDownload(erro));
         }
       }

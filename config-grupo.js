@@ -674,7 +674,7 @@ export function createCommunity({ config, integrations, env, logger, responderVo
           for (const [id, entry] of departed) if (latest[id]?.last === entry.last) latest[id] = { ...entry, reminded: true };
           update({ activity: latest });
         }
-      } catch (error) { logger.warn({ code: error.code, name: error.name }, 'Falha nos automáticos do grupo'); }
+      } catch (error) { logger.warn({ code: error.code, name: error.name, status: error.output?.statusCode, jid, motivo: String(error.message || '').slice(0, 250) }, 'Falha nos automáticos do grupo'); }
     }
   }
 

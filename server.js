@@ -684,7 +684,7 @@ const communityTimer = setInterval(async () => {
   if (communityRunning || paused || status !== 'conectado' || !sock) return;
   communityRunning = true;
   try { await handleGroup.tick(sock); }
-  catch (error) { logger.warn({ name: error.name }, 'Falha ao rodar os automáticos'); }
+  catch (error) { logger.warn({ name: error.name, code: error.code, motivo: String(error.message || '').slice(0, 250) }, 'Falha ao rodar os automáticos'); }
   finally { communityRunning = false; }
 }, 60_000);
 communityTimer.unref();
