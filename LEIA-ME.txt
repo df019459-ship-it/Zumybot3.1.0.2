@@ -1,23 +1,22 @@
-ZUMY WhatsApp — atualização do !play
-
-Este pacote complementa o projeto do ZUMY WhatsApp. Substitua os arquivos
-integracoes.js e youtube.js na mesma pasta onde eles já estão e reinicie
-a aplicação. Preserve o restante do projeto, incluindo o package.json,
-a configuração e a sessão do WhatsApp.
-
-Para enviar o link, use:
-!play https://www.youtube.com/watch?v=ZIiQ1jMqhVM
-
-Para enviar uma cópia que você tem autorização para distribuir, use:
-!play mp3 https://www.youtube.com/watch?v=ZIiQ1jMqhVM
-!play mp4 https://www.youtube.com/watch?v=ZIiQ1jMqhVM
-
-Cadastre a cópia na pasta dados/youtube na raiz de execução. Para esse
-link, o arquivo deve se chamar ZIiQ1jMqhVM.mp3 ou ZIiQ1jMqhVM.mp4.
-O limite é 16 MB. Se YOUTUBE_MEDIA_DIR estiver configurada, use essa
-pasta. O comando envia as cópias cadastradas. Busca por nome exige
-YOUTUBE_API_KEY.
-
-Se a prévia do link falhar por falta de link-preview-js, rode
-npm install link-preview-js no projeto completo e publique as alterações
-do package.json e do arquivo de lock, se o projeto usar npm.
+ZUMY — DIAGNÓSTICO DE COMANDOS V2
+Atualização parcial sobre o painel de controle e aluguel V1.
+Pare o bot, guarde backup e envie os quatro arquivos server.js,
+controle-grupos.mjs, painel-controle.mjs e diagnostico-grupos.mjs
+para /home/node, substituindo os arquivos anteriores.
+Mantenha os outros módulos MEGA 560 e todos os dados da sessão.
+Inicie o bot uma vez. Abra /controle, informe ADMIN_TOKEN e sincronize.
+Envie !ping usando o WhatsApp do dono em um grupo afetado.
+Sincronize o painel novamente, selecione o grupo e veja Diagnóstico.
+- Nenhum evento recebido: não chegou ao evento do bot.
+- Eventos sem conteúdo: possível falha de leitura/criptografia;
+  também pode ser evento de serviço sem texto.
+- Grupo pausado ou aluguel vencido: regra de controle local.
+- Evento antigo/histórico: descartado por segurança.
+- Falha WHATSAPP_403 ou LIMITE_SOLICITACOES: restrição da plataforma;
+  não insistir com envios nem desativar segurança dos participantes.
+- Envio solicitado: pedido de envio retornou sem erro local, mas não
+  confirma que o WhatsApp entregou a mensagem.
+O diagnóstico não guarda textos de mensagens, números de participantes
+ou credenciais. Contadores são reiniciados com o processo.
+Não altera as permissões, sessão, aluguel ou comportamento dos comandos.
+Não corrige falhas externas de descriptografia ou de disponibilidade.
