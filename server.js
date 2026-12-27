@@ -64,6 +64,19 @@ const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
 if (discloudPairingInput && !discloudPairingEnabled) {
   logger.warn('DISCLOUD_PAIR_NUMBER inválido. Informe 55 + DDD + número da conta do WhatsApp.');
 }
+
+process.on('uncaughtException', error => {
+  const msg = String(error?.message || '');
+  const code = error?.output?.statusCode ?? error?.data;
+  logger.error({ code, err: error }, 'Exceção não capturada');
+  if (msg === 'bad-request' && (code === 400 || error?.isBoom)) return;
+  process.exit(1);
+});
+
+process.on('unhandledRejection', reason => {
+  logger.error({ err: reason }, 'Promessa rejeitada sem tratamento');
+});
+
 function prepareNewAuthFolder() {
   const path = mkdtempSync(join(folder, 'whatsapp-'));
   const name = basename(path);
