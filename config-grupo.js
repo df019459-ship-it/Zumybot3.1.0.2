@@ -171,7 +171,7 @@ export function createGroupSettings({ config, integrations, known, logger }) {
     revogar: setList('allowedCommands', false),
     listbcmdgp: ({ settings, reply }) => reply((settings.blockedCommands || []).map(cmd => '!' + cmd).join('\n') || 'Sem comandos bloqueados.'),
     liberados: ({ settings, reply }) => reply((settings.allowedCommands || []).map(cmd => '!' + cmd).join('\n') || 'Sem comandos liberados.'),
-    advertir: context => { return warn(context, context.arg); },
+    advertir: context => warn(context, context.arg),
     advertencia: ({ target, settings, reply }) => {
       if (!target) return reply('Marque alguém para consultar os avisos.');
       const entry = settings.warnings?.[target];
@@ -205,7 +205,7 @@ export function createGroupSettings({ config, integrations, known, logger }) {
       if (settings[name] && types.some(type => content[type])) return name;
     }
     if (settings.antilinkhard && /(?:https?:\/\/|www\.)[^\s]+/i.test(text)) return 'link externo';
-    if (settings.antipalavra && (settings.filteredWords || []).some(term => normalize(text || '').includes(normalize(term)))) return 'palavra configurada';
+    if (settings.antipalavra && (settings.filteredWords || []).some(term => text.toLowerCase().includes(term))) return 'palavra configurada';
     if (settings.maxChars && [...text].length > settings.maxChars) return 'limite de caracteres';
     return '';
   }
@@ -549,7 +549,7 @@ export function createCommunity({ config, integrations, env, logger, responderVo
     },
     curriculo: ctx => {
       const id = ctx.target || ctx.actor;
-      if (!id) return ctx.reply('Use !curriculo @participante.');
+      if (!id) return ctx.reply('Use !currículo @participante.');
       return ctx.send({ text:'💌 Currículo do Amor · ' + arroba(id) + '\n🎯 Objetivo: boas conversas e risadas.\n🎵 Habilidade sorteada: ' +
         choose(['montar playlists','lembrar datas','mandar memes','puxar assunto']) + '\n💖 Afinidade de brincadeira: ' + randomInt(101) + '%.', mentions:[id] });
     },

@@ -3,18 +3,16 @@ import pino from 'pino';
 import QRCode from 'qrcode';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import makeWASocket, { useMultiFileAuthState, DisconnectReason, downloadMediaMessage } from '@whiskeysockets/baileys';
 import { createGroupHandler, identidadePrivada } from './grupos.js';
 import { ownerName, ownerNumber, prefix } from './menu.js';
 import { chamouZumy } from './voz.js';
 import * as baileys from '@whiskeysockets/baileys';
 
-const app = express();
-app.use(express.json({ limit: '16kb' }));
-const port = Number(process.env.PORT || 3000);
-const folder = process.env.SESSION_DIR || './session';
-mkdirSync(folder, { recursive: true });
+const app=express();app.use(express.json({ limit: '16kb' }));
+const port=Number(process.env.PORT||3000);
+const folder=process.env.SESSION_DIR||'./session';mkdirSync(folder,{recursive:true});
 const ownerPath = join(folder, 'zumy-dono.json');
 const defaultOwner = {
   name: process.env.OWNER_NAME || ownerName,
@@ -51,8 +49,14 @@ function activeAuthFolder() {
     throw error;
   }
 }
-const adminToken = process.env.ADMIN_TOKEN;
-let status = 'iniciando', sock = null, qr = null, attempt = 0, paused = false;
+function prepareNewAuthFolder() {
+  const path = mkdtempSync(join(folder, 'whatsapp-'));
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  writeFileSync(authPointer + '.tmp', name, { mode: 0o600 });
+  renameSync(authPointer + '.tmp', authPointer);
+}
+const adminToken=process.env.ADMIN_TOKEN;
+let status='iniciando',sock=null,qr=null,attempt=0,paused=false;
 let reconnectTimer;
 let pairingInProgress = false;
 const discloudPairingInput = process.env.DISCLOUD_PAIR_NUMBER || '';
@@ -60,30 +64,9 @@ const discloudPairingNumber = discloudPairingInput.replace(/\D/g, '');
 const discloudPairingEnabled = /^55\d{10,11}$/.test(discloudPairingNumber);
 let discloudPairingRequested = false;
 let discloudPairingReset = false;
-const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
+const logger=pino({level:process.env.LOG_LEVEL||'info'});
 if (discloudPairingInput && !discloudPairingEnabled) {
   logger.warn('DISCLOUD_PAIR_NUMBER inválido. Informe 55 + DDD + número da conta do WhatsApp.');
-}
-
-process.on('uncaughtException', error => {
-  const msg = String(error?.message || '');
-  const code = error?.output?.statusCode ?? error?.data;
-  logger.error({ code, err: error }, 'Exceção não capturada');
-  if (msg === 'bad-request' && (code === 400 || error?.isBoom)) return;
-  process.exit(1);
-});
-
-process.on('unhandledRejection', reason => {
-  logger.error({ err: reason }, 'Promessa rejeitada sem tratamento');
-});
-
-function prepareNewAuthFolder() {
-  const path = mkdtempSync(join(folder, 'whatsapp-'));
-  const name = basename(path);
-  writeFileSync(authPointer + '.tmp', name, { mode: 0o600 });
-  renameSync(authPointer + '.tmp', authPointer);
-  discloudPairingRequested = false;
-  discloudPairingReset = false;
 }
 const limpeza = new Map();
 const limpando = new Set();
@@ -136,12 +119,8 @@ const handleGroup = createGroupHandler({
   activate: () => { paused = false; },
   bulkDelete: limparRecentes,
 });
-const protect = (req, res, next) => {
-  if (!adminToken) return res.status(503).json({ error: 'Configure ADMIN_TOKEN nas variáveis da aplicação na Discloud' });
-  if (req.get('authorization') !== `Bearer ${adminToken}`) return res.status(401).json({ error: 'Token incorreto. Use o ADMIN_TOKEN do serviço ZUMYBOT-3.0.' });
-  next();
-};
-app.get('/', (_req, res) => res.type('html').send(`<html lang="pt-br"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZUMY</title><body style="font:18px system-ui;background:#101a28;color:white;padding:24px"><h1>🤖 ZUMY</h1><p>Status público: <b>${status}</b></p><p>Use /health para conferir a conexão. <a href="/parear" style="color:#8af0bb">Abrir painel de autenticação e configuração</a>.</p></body></html>`));
+const protect=(req,res,next)=>{if(!adminToken)return res.status(503).json({error:'Configure ADMIN_TOKEN nas variáveis da aplicação na Discloud'});if(req.get('authorization')!==`Bearer ${adminToken}`)return res.status(401).json({error:'Token incorreto. Use o ADMIN_TOKEN do serviço ZUMYBOT-3.0.'});next()};
+app.get('/',(_req,res)=>res.type('html').send(`<html lang="pt-br"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZUMY</title><body style="font:18px system-ui;background:#101a28;color:white;padding:24px"><h1>🤖 ZUMY</h1><p>Status público: <b>${status}</b></p><p>Use /health para conferir a conexão. <a href="/parear" style="color:#8af0bb">Abrir painel de autenticação e configuração</a>.</p></body></html>`));
 app.get('/parear', (_req, res) => {
   const nonce = randomBytes(18).toString('base64');
   res.set({
@@ -357,10 +336,11 @@ app.get('/parear', (_req, res) => {
       return 'Configuração do grupo salva. O bot já pode usá-la.';
     });
   });
+
 </script>
 </html>`);
 });
-app.get('/health', (_req, res) => res.json({ ok: true, status, funcoes: paused ? 'pausadas' : 'ativas', prefixo: prefix, revisao: 'agenda-v12' }));
+app.get('/health',(_req,res)=>res.json({ok:true,status,funcoes:paused?'pausadas':'ativas',prefixo:prefix,revisao:'agenda-v12'}));
 app.get('/admin/owner', protect, (_req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json(ownerSaved || defaultOwner);
@@ -438,13 +418,13 @@ app.post('/admin/group', protect, (req, res) => connectedGroups(res, groups => {
     return res.status(500).json({ error: 'Não consegui gravar o grupo. Confira SESSION_DIR na Discloud.' });
   }
 }));
-app.get('/admin/status', protect, (_req, res) => res.json({ status, paused, qrDisponivel: !!qr }));
-app.post('/admin/pause', protect, (req, res) => {
-  if (typeof req.body?.paused !== 'boolean') return res.status(400).json({ error: 'Informe paused como true ou false' });
-  paused = req.body.paused;
-  res.json({ paused });
+app.get('/admin/status',protect,(_req,res)=>res.json({status,paused,qrDisponivel:!!qr}));
+app.post('/admin/pause',protect,(req,res)=>{
+  if(typeof req.body?.paused!=='boolean')return res.status(400).json({error:'Informe paused como true ou false'});
+  paused=req.body.paused;
+  res.json({paused});
 });
-app.get('/admin/qr', protect, (_req, res) => res.json({ qr: qr || null }));
+app.get('/admin/qr',protect,(_req,res)=>res.json({qr:qr||null}));
 function pairingProblem() {
   if (status === 'conectado') return 'O ZUMY já está conectado ao WhatsApp.';
   if (status === 'sessao_expirada' || status === 'conexao_substituida') {
@@ -499,6 +479,7 @@ app.post('/admin/pair-reset', protect, (_req, res) => {
     return res.status(409).json({ error: 'Aguarde a tentativa atual terminar antes de preparar uma nova sessão.' });
   }
   try {
+    prepareNewAuthFolder();
     const current = sock;
     sock = null;
     qr = null;
@@ -506,7 +487,6 @@ app.post('/admin/pair-reset', protect, (_req, res) => {
     attempt = 0;
     if (reconnectTimer) clearTimeout(reconnectTimer);
     reconnectTimer = undefined;
-    prepareNewAuthFolder();
     scheduleReconnect();
     try { current?.end(new Error('Nova sessão solicitada')); }
     catch (error) { logger.warn({ name: error.name }, 'Falha ao fechar socket anterior'); }
@@ -516,10 +496,10 @@ app.post('/admin/pair-reset', protect, (_req, res) => {
     return res.status(500).json({ error: 'Não foi possível preparar a sessão. Confira SESSION_DIR e os logs da Discloud.' });
   }
 });
-app.listen(port, '0.0.0.0', () => logger.info({ port }, 'ZUMY HTTP iniciado'));
-function scheduleReconnect(immediate = false) {
+app.listen(port,'0.0.0.0',()=>logger.info({port},'ZUMY HTTP iniciado'));
+function scheduleReconnect() {
   if (reconnectTimer) return;
-  const delay = immediate ? 300 : Math.min(30000, 2000 * 2 ** Math.min(attempt++, 4));
+  const delay = Math.min(30000, 2000 * 2 ** Math.min(attempt++, 4));
   reconnectTimer = setTimeout(() => {
     reconnectTimer = undefined;
     if (!sock) void startConnection();
@@ -536,8 +516,8 @@ async function startConnection() {
   }
 }
 
-async function requestDiscloudPairing(current, isRegistered) {
-  if (!discloudPairingEnabled || isRegistered || discloudPairingRequested || pairingInProgress) return;
+async function requestDiscloudPairing(current) {
+  if (!discloudPairingEnabled || discloudPairingRequested || pairingInProgress) return;
   discloudPairingRequested = true;
   pairingInProgress = true;
   try {
@@ -546,21 +526,15 @@ async function requestDiscloudPairing(current, isRegistered) {
       logger.warn({ codigoPareamento: code }, 'Use este código temporário em Aparelhos conectados no WhatsApp');
     }
   } catch (error) {
-    discloudPairingRequested = false;
     logger.warn({ code: error.output?.statusCode || error.code }, 'Falha ao gerar código. Reinicie a aplicação para tentar novamente.');
   } finally {
     pairingInProgress = false;
   }
 }
 
-async function connect() {
+async function connect(){
   status = 'conectando';
   const { state, saveCreds } = await useMultiFileAuthState(activeAuthFolder());
-  let credsChain = Promise.resolve();
-  const enqueueSaveCreds = () => {
-    credsChain = credsChain.then(() => saveCreds()).catch(error => logger.error({ err: error }, 'Falha ao salvar sessão WhatsApp'));
-    return credsChain;
-  };
   let version;
   try {
     const result = await baileys.fetchLatestWaWebVersion?.({ timeout: 8000 });
@@ -600,42 +574,31 @@ async function connect() {
   const processed = new Map();
   let connectedAt = 0;
   current.ev.on('creds.update', () => {
-    void enqueueSaveCreds();
+    saveCreds().catch(error => logger.error({ err: error }, 'Falha ao salvar sessão WhatsApp'));
   });
-  current.ev.on('connection.update', ({ connection, lastDisconnect, qr: nextQr }) => {
-    if (current !== sock) return;
-    if (nextQr || connection === 'open' || connection === 'close') clearTimeout(connectWatchdog);
+  current.ev.on('connection.update',({connection,lastDisconnect,qr:nextQr})=>{
+    if(current!==sock)return;
+    if(nextQr || connection === "open" || connection === "close") clearTimeout(connectWatchdog);
     if (nextQr) {
       status = 'aguardando_pareamento';
       qr = nextQr;
       logger.info('QR de pareamento disponível');
-      void requestDiscloudPairing(current, Boolean(state.creds?.registered));
+      void requestDiscloudPairing(current);
     }
-    if (connection === 'open') {
-      connectedAt = Date.now();
-      status = 'conectado';
-      qr = null;
-      attempt = 0;
-      logger.info('ZUMY WhatsApp conectado');
-    }
-    if (connection === 'close') {
-      sock = null;
-      qr = null;
-      const code = lastDisconnect?.error?.output?.statusCode;
-      logger.warn({ code }, 'Conexão WhatsApp encerrada');
-      if (code === DisconnectReason.restartRequired || code === 515) {
-        void enqueueSaveCreds().finally(() => scheduleReconnect(true));
-        return;
-      }
+    if(connection==='open'){connectedAt=Date.now();status='conectado';qr=null;attempt=0;logger.info('ZUMY WhatsApp conectado')}
+    if(connection==='close'){
+      sock=null;qr=null;
+      const code=lastDisconnect?.error?.output?.statusCode;
+      logger.warn({code},'Conexão WhatsApp encerrada');
       if (code === DisconnectReason.loggedOut) {
         status = 'sessao_expirada';
-        if (discloudPairingEnabled && !discloudPairingReset) {
+        if (discloudPairingEnabled && !discloudPairingRequested && !discloudPairingReset) {
           discloudPairingReset = true;
           try {
             prepareNewAuthFolder();
             status = 'preparando_pareamento';
             attempt = 0;
-            scheduleReconnect(true);
+            scheduleReconnect();
           } catch (error) {
             logger.error({ code: error.code }, 'Não foi possível criar uma sessão nova. Confira SESSION_DIR.');
           }
@@ -644,12 +607,12 @@ async function connect() {
         logger.warn('Sessão WhatsApp encerrada. Configure DISCLOUD_PAIR_NUMBER na Discloud e reinicie para parear.');
         return;
       }
-      if (code === DisconnectReason.connectionReplaced) {
-        status = 'conexao_substituida';
+      if(code===DisconnectReason.connectionReplaced){
+        status='conexao_substituida';
         logger.warn('Conexão substituída. Confira se a sessão está aberta em outra instância.');
         return;
       }
-      status = 'aguardando_reconexao';
+      status='aguardando_reconexao';
       scheduleReconnect();
     }
   });
@@ -683,7 +646,7 @@ async function connect() {
         /^\d+(?::\d+)?@(lid|s\.whatsapp\.net|c\.us)$/.test(remoteJid) &&
         text.toLowerCase() === prefix + 'meuid';
       if (!group && !identityRequest) continue;
-      const control = group && new RegExp('^' + prefix + 'ativar(?:\\s+bot)?$', 'i').test(text);
+      const control = group && new RegExp("^" + prefix + "ativar(?:\\s+bot)?$", "i").test(text);
       if (paused && !control) continue;
       const isCommand = text.startsWith(prefix) || /^zoom(?:$|[\s,:])/i.test(text);
       const hasTrigger = isCommand || chamouZumy(text);
