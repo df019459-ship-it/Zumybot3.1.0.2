@@ -3,7 +3,7 @@ import pino from 'pino';
 import QRCode from 'qrcode';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import makeWASocket, {
   useMultiFileAuthState,
   DisconnectReason,
@@ -24,9 +24,26 @@ mkdirSync(folder, { recursive: true });
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
 
 let shuttingDown = false;
+let lastRetryNoiseAt = 0;
+
+function isRetrySessionNoise(reason) {
+  const stack = String(reason?.stack || '');
+  const code = Number(reason?.data ?? reason?.output?.statusCode);
+  return code === 400 && (stack.includes('sendRetryRequest') || stack.includes('assertSessions'));
+}
+
 process.on('unhandledRejection', (reason) => {
+  if (isRetrySessionNoise(reason)) {
+    const now = Date.now();
+    if (now - lastRetryNoiseAt >= 60_000) {
+      lastRetryNoiseAt = now;
+      logger.warn({ code: 400 }, 'Falha transitória de retry de sessão Signal (suprimida por 60s)');
+    }
+    return;
+  }
   logger.error({ err: reason }, 'Unhandled rejection no ZUMY');
 });
+
 process.on('uncaughtException', (error) => {
   logger.fatal({ err: error }, 'Uncaught exception no ZUMY; encerrando para reiniciar');
   if (shuttingDown) return;
@@ -86,8 +103,8 @@ function activeAuthFolder() {
 }
 
 function prepareNewAuthFolder() {
-  const path = mkdtempSync(join(folder, 'whatsapp-'));
-  const name = path.slice(path.lastIndexOf('/') + 1);
+  const dirPath = mkdtempSync(join(folder, 'whatsapp-'));
+  const name = basename(dirPath);
   writeFileSync(authPointer + '.tmp', name, { mode: 0o600 });
   renameSync(authPointer + '.tmp', authPointer);
 }
@@ -425,7 +442,7 @@ app.get('/parear', (_req, res) => {
 });
 
 app.get('/health', (_req, res) =>
-  res.json({ ok: true, status, funcoes: paused ? 'pausadas' : 'ativas', prefixo: prefix, revisao: 'agenda-v12' })
+  res.json({ ok: true, status, funcoes: paused ? 'pausadas' : 'ativas', prefixo: prefix, revisao: 'agenda-v13' })
 );
 
 app.get('/admin/owner', protect, (_req, res) => {
@@ -720,7 +737,7 @@ async function connect() {
   let connectedAt = 0;
 
   current.ev.on('creds.update', () => {
-    saveCreds().catch(error => logger.error({ err: error }, 'Falha ao salvar sessão WhatsApp'));
+    Promise.resolve(saveCreds()).catch(error => logger.error({ err: error }, 'Falha ao salvar sessão WhatsApp'));
   });
 
   current.ev.on('connection.update', ({ connection, lastDisconnect, qr: nextQr }) => {
