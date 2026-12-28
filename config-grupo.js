@@ -25,7 +25,12 @@ export const extraAdmin = new Set([
   'antipalavra', 'addpalavra', 'delpalavra', 'listapalavra',
 ]);
 
-const normalize = value => value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[-_]/g, '');
+const normalize = value => String(value || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[-_]/g, '');
+const digitsOnly = value => String(value || '').replace(/\D/g, '');
+const toUserJid = value => {
+  const digits = digitsOnly(value);
+  return /^\d{10,15}$/.test(digits) ? digits + '@s.whatsapp.net' : '';
+};
 const turn = { on: true, off: false, 1: true, 0: false };
 const templates = {
   legendabv: 'welcomeText',
@@ -42,6 +47,21 @@ const themes = {
   comida: ['Pizza', 'Hambúrguer'],
   viagem: ['Montanha', 'Litoral'],
   comportamento: ['Planejar tudo', 'Improvisar'],
+};
+
+const SIGN_META = {
+  aries: { label: 'Áries', symbol: '♈' },
+  touro: { label: 'Touro', symbol: '♉' },
+  gemeos: { label: 'Gêmeos', symbol: '♊' },
+  cancer: { label: 'Câncer', symbol: '♋' },
+  leao: { label: 'Leão', symbol: '♌' },
+  virgem: { label: 'Virgem', symbol: '♍' },
+  libra: { label: 'Libra', symbol: '♎' },
+  escorpiao: { label: 'Escorpião', symbol: '♏' },
+  sagitario: { label: 'Sagitário', symbol: '♐' },
+  capricornio: { label: 'Capricórnio', symbol: '♑' },
+  aquario: { label: 'Aquário', symbol: '♒' },
+  peixes: { label: 'Peixes', symbol: '♓' },
 };
 
 function commandName(input) {
@@ -248,10 +268,14 @@ export function createGroupSettings({ config, integrations, known, logger }) {
 
 const inactivityMs = 2 * 60 * 60 * 1000;
 const ranksAtividade = ['ranklevel', 'rankativos', 'rankdia', 'topfood'];
-const temas = ['🚀 Missão do grupo', '🎮 Checkpoint da galera', '🎵 Chamada da playlist', '🌟 Radar da Zumy', '☕ Pausa para conversa', '🎉 Rodada de presença'];
+const temas = [
+  '🚀 Missão do grupo', '🎮 Checkpoint da galera', '🎵 Chamada da playlist',
+  '🌟 Radar da Zumy', '☕ Pausa para conversa', '🎉 Rodada de presença',
+  '⚡ Arco de treino anime', '🏮 Convocação do clã', '🔥 Missão rank S',
+];
 const arroba = id => '@' + id.split('@')[0].split(':')[0];
 const nivel = n => 1 + Math.floor(Math.sqrt(n / 10));
-const patente = n => n >= 10 ? 'Lenda' : n >= 6 ? 'Veterano' : n >= 3 ? 'Explorador' : 'Novato';
+const patente = n => n >= 15 ? 'Deus do Anime' : n >= 10 ? 'Yonkou / Hashira' : n >= 6 ? 'Capitão S-Rank' : n >= 3 ? 'Chunin' : 'Genin';
 const zonas = new Map();
 function horario(now, zone) {
   if (!zonas.has(zone)) zonas.set(zone, new Intl.DateTimeFormat('pt-BR', {
@@ -275,6 +299,16 @@ export function createCommunity({ config, integrations, env, logger, responderVo
   const list = (data, ids) => ids.filter(id => data[id]);
   const choose = items => items.length ? items[randomInt(items.length)] : undefined;
   const switchValue = value => ['1', 'on'].includes(value) ? true : ['0', 'off'].includes(value) ? false : undefined;
+
+  function matchesBanList(identifiers, banList = [], allowList = []) {
+    const banSet = new Set(banList);
+    const allowSet = new Set(allowList);
+    const banDigits = new Set(banList.map(digitsOnly).filter(d => d.length >= 10));
+    const allowDigits = new Set(allowList.map(digitsOnly).filter(d => d.length >= 10));
+    const isAllowed = identifiers.some(v => allowSet.has(v) || allowDigits.has(digitsOnly(v)));
+    if (isAllowed) return false;
+    return identifiers.some(v => banSet.has(v) || banDigits.has(digitsOnly(v)));
+  }
 
   function observe(jid, actor, name, now = Date.now()) {
     if (!actor) return;
@@ -331,13 +365,14 @@ export function createCommunity({ config, integrations, env, logger, responderVo
       ? 'Ainda não há atividade registrada para este ranking.'
       : 'Sem atividade registrada. Um administrador pode ativar com !sync.');
     const total = candidates.reduce((sum, id) => sum + amount(data[id], key, now), 0);
-    const title = ({ ranklevel: '🏅 Níveis e patentes', rankativos: '🔥 Mais ativos', rankdia: '📅 Ranking do dia',
-      topfood: '📈 Top atividade', rankgay: '🌈 Ranking voluntário gay', ranklesbica: '🌈 Ranking voluntário lésbico',
+    const title = ({ ranklevel: '🏅 Níveis e patentes (Anime)', rankativos: '🔥 Mais ativos', rankdia: '📅 Ranking do dia',
+      topfood: '📈 Top atividade', rankgay: '🌈 Sorteio voluntário gay', ranklesbica: '🌈 Sorteio voluntário lésbico',
       rankmentiroso: '🎭 Ranking dos contadores de histórias' })[key] || '🎲 ' + key + ' · brincadeira';
     const lines = rows.map(([id, n], i) => {
       const pct = real ? Math.round(n * 100 / total) : n;
+      const lvl = nivel(data[id]?.total || 0);
       return (i + 1) + '. ' + arroba(id) + ' · ' + pct + '%' +
-        (real ? ' · ' + n + ' interações · Nível ' + nivel(data[id]?.total || 0) + ' · ' + patente(nivel(data[id]?.total || 0)) : '');
+        (real ? ' · ' + n + ' interações · Nível ' + lvl + ' · ' + patente(lvl) : '');
     });
     const caption = title + '\n' + lines.join('\n');
     try {
@@ -500,13 +535,18 @@ export function createCommunity({ config, integrations, env, logger, responderVo
       return ctx.send({ text, mentions: [...new Set([...history.slice(-10).map(item => item.id), ...ids.slice(0, 20)])] });
     },
     listanegra: ctx => {
-      if (!ctx.target) return commands.listban(ctx);
-      if (ctx.admins.includes(ctx.target) || ctx.target === ctx.actor || botIds(ctx.sock).includes(ctx.target)) return ctx.reply('Escolha um participante comum.');
+      const candidateId = ctx.target || toUserJid(ctx.arg);
+      if (!candidateId) return commands.listban(ctx);
+      if (ctx.admins.includes(candidateId) || candidateId === ctx.actor || botIds(ctx.sock).includes(candidateId)) return ctx.reply('Escolha um participante comum.');
       const ids = new Set(ctx.settings.banList || []);
-      if (ids.size >= 100 && !ids.has(ctx.target)) return ctx.reply('A lista atingiu 100 contas.');
-      ids.add(ctx.target);
-      ctx.update({ banList:[...ids], allowList:(ctx.settings.allowList || []).filter(id => id !== ctx.target) });
-      return ctx.reply('Conta colocada na lista de bloqueio. O bot bloqueia a próxima entrada se puder remover participantes.');
+      if (ids.size >= 100 && !ids.has(candidateId)) return ctx.reply('A lista atingiu 100 contas.');
+      ids.add(candidateId);
+      const allowDigits = digitsOnly(candidateId);
+      ctx.update({
+        banList: [...ids],
+        allowList: (ctx.settings.allowList || []).filter(id => id !== candidateId && digitsOnly(id) !== allowDigits),
+      });
+      return ctx.reply('Conta cadastrada na lista negra (' + candidateId.split('@')[0] + '). O bot bloqueia na próxima entrada se for admin.');
     },
     listabranca: ctx => {
       const ids = new Set(ctx.settings.allowList || []);
@@ -518,8 +558,13 @@ export function createCommunity({ config, integrations, env, logger, responderVo
       return ctx.reply('Conta liberada na lista branca.');
     },
     tirardalista: ctx => {
-      if (!ctx.target) return ctx.reply('Use !tirardalista @participante.');
-      ctx.update({ banList:(ctx.settings.banList || []).filter(id => id !== ctx.target), allowList:(ctx.settings.allowList || []).filter(id => id !== ctx.target) });
+      const candidateId = ctx.target || toUserJid(ctx.arg);
+      if (!candidateId) return ctx.reply('Use !tirardalista @participante ou !tirardalista 55DDDNUMERO.');
+      const targetDigits = digitsOnly(candidateId);
+      ctx.update({
+        banList: (ctx.settings.banList || []).filter(id => id !== candidateId && digitsOnly(id) !== targetDigits),
+        allowList: (ctx.settings.allowList || []).filter(id => id !== candidateId && digitsOnly(id) !== targetDigits),
+      });
       return ctx.reply('Conta retirada das listas.');
     },
     banfake: ctx => ctx.target ? ctx.send({ text:'🎭 Banimento de brincadeira: ' + arroba(ctx.target) + '. A pessoa continua no grupo.', mentions:[ctx.target] }) : ctx.reply('Use !banfake @participante.'),
@@ -539,12 +584,14 @@ export function createCommunity({ config, integrations, env, logger, responderVo
       const h = horario(Date.now(), zone); return ctx.reply('📅 ' + h.date + ' · ⌚ ' + h.time);
     },
     signo: ctx => {
-      const signs = ['aries','touro','gemeos','cancer','leao','virgem','libra','escorpiao','sagitario','capricornio','aquario','peixes'];
-      const name = normalize(ctx.arg);
-      if (!signs.includes(name)) return ctx.reply('Digite o nome do signo. Exemplo: !signo Leão.');
-      return ctx.reply('🔮 ' + ctx.arg + ' · Horóscopo de brincadeira: ' + choose([
-        'Puxe conversa com alguém que você não vê há um tempo.', 'Hoje combina com boa música e uma pausa para descansar.',
-        'Uma novidade pode render boas risadas no grupo.', 'Reserve um tempo para o que te dá energia.',
+      const key = normalize(ctx.arg);
+      const meta = SIGN_META[key];
+      if (!meta) return ctx.reply('Digite o nome do signo. Exemplo: !signo Leão.');
+      return ctx.reply(meta.symbol + ' *' + meta.label + '* · Horóscopo de brincadeira: ' + choose([
+        'Puxe conversa com alguém que você não vê há um tempo.',
+        'Hoje combina com boa música e uma pausa para descansar.',
+        'Uma novidade pode render boas risadas no grupo.',
+        'Reserve um tempo para o que te dá energia.',
       ]));
     },
     curriculo: ctx => {
@@ -574,7 +621,7 @@ export function createCommunity({ config, integrations, env, logger, responderVo
     if (!actor || isAdmin || msg.key.fromMe || botAdmin === false) return false;
     const castigado = (settings.castigos?.[actor] || 0) > Date.now();
     const normalized = normalize(text || '');
-    const terms = ['pornografia', 'video porno', 'conteudo adulto', ...(settings.filteredWords || [])];
+    const terms = ['pornografia', 'video porno', 'conteudo adulto', 'nsfw', 'xxx', ...(settings.filteredWords || [])];
     const classified = settings.antiporno && !(settings.allowList || []).includes(actor) &&
       terms.some(term => normalized.includes(normalize(term)));
     if (!castigado && !classified) return false;
@@ -608,8 +655,7 @@ export function createCommunity({ config, integrations, env, logger, responderVo
       const id = typeof p === 'string' ? p : p.id;
       if (!id || botIds(sock).includes(id)) continue;
       const identifiers = typeof p === 'string' ? [p] : [id, p.lid, p.phoneNumber].filter(Boolean);
-      if (identifiers.some(value => (settings.banList || []).includes(value)) &&
-          !identifiers.some(value => (settings.allowList || []).includes(value))) {
+      if (matchesBanList(identifiers, settings.banList || [], settings.allowList || [])) {
         try {
           const result = await sock.groupParticipantsUpdate(jid, [id], 'remove');
           if (Number(result?.[0]?.status) === 200) continue;
@@ -634,19 +680,22 @@ export function createCommunity({ config, integrations, env, logger, responderVo
     return /forbidden|not-authorized|not_authorized|item-not-found|403/i.test(msg);
   };
 
-  async function tick(sock, at = Date.now()) {
-    const h = horario(at, zone);
+  async function tick(sock, allowedJids, at = Date.now()) {
+    const effectiveAt = typeof allowedJids === 'number' ? allowedJids : at;
+    const filterSet = Array.isArray(allowedJids) ? new Set(allowedJids) : null;
+    const h = horario(effectiveAt, zone);
     for (const jid of config.ids()) {
+      if (filterSet && !filterSet.has(jid)) continue;
       const settings = config.get(jid);
       if (!settings.communitySync) continue;
 
       const blocked = tickBackoff.get(jid);
-      if (blocked && at < blocked.until) continue;
+      if (blocked && effectiveAt < blocked.until) continue;
 
       try {
         const slots = settings.communitySlots || {};
         const activity = stats(jid);
-        const waiting = settings.antifanta === false ? [] : Object.entries(activity).filter(([, x]) => !x.reminded && at - x.last >= inactivityMs);
+        const waiting = settings.antifanta === false ? [] : Object.entries(activity).filter(([, x]) => !x.reminded && effectiveAt - x.last >= inactivityMs);
         const greeting = ({ 6:'Bom dia', 12:'Boa tarde', 18:'Boa noite' })[h.hour];
         const greetNow = greeting && slots.greeting !== h.date + ':' + h.hour;
         const rankNow = h.hour === 20 && slots.rank !== h.date;
@@ -663,7 +712,7 @@ export function createCommunity({ config, integrations, env, logger, responderVo
           update({ communitySlots: { ...config.get(jid).communitySlots, greeting: h.date + ':' + h.hour } });
         }
         if (rankNow) {
-          await rank({ jid, members, settings: config.get(jid), send, reply: text => send({ text }), update, arg: '', now: at }, 'rankdia');
+          await rank({ jid, members, settings: config.get(jid), send, reply: text => send({ text }), update, arg: '', now: effectiveAt }, 'rankdia');
           update({ communitySlots: { ...config.get(jid).communitySlots, rank: h.date } });
         }
         const atual = stats(jid);
@@ -692,7 +741,7 @@ export function createCommunity({ config, integrations, env, logger, responderVo
           const prev = tickBackoff.get(jid);
           const fails = (prev?.fails ?? 0) + 1;
           const cooldownMs = fails >= 3 ? 6 * 60 * 60 * 1000 : fails * 10 * 60 * 1000;
-          tickBackoff.set(jid, { fails, until: at + cooldownMs });
+          tickBackoff.set(jid, { fails, until: effectiveAt + cooldownMs });
           if (fails >= 3) save(jid, { communitySync: false });
           logger.warn(
             {
