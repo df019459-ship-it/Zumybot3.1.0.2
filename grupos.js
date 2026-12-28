@@ -45,77 +45,6 @@ function nextMarkHeader(title, count) {
   return fn(title, count);
 }
 
-function modernMenuText(sectionKey = '', info = {}) {
-  const bot = info.nickname || botName;
-  const user = info.user || 'T.K BOTS🤖';
-  const owner = info.ownerLabel || ownerName;
-  const key = normalizeCommand(sectionKey);
-
-  if (key && key !== 'completo' && key !== 'all') {
-    return menu(key, info);
-  }
-
-  return [
-    `✨ *${bot}* · v3.2`,
-    `Prefixo: \`${prefix}\` · Dono: *${owner}* · Usuário: *${user}*`,
-    '━━━━━━━━━━━━━━━━━━━━',
-    '1. *Principal* — `!menu principal`',
-    '2. *Administração* — `!menu administracao`',
-    '3. *Segurança* — `!menu seguranca`',
-    '4. *Rankings & Nível* — `!menu rankings`',
-    '5. *Relacionamentos* — `!menu relacionamentos`',
-    '6. *Jogos* — `!menu jogos`',
-    '7. *Zoeiras* — `!menu zoeiras`',
-    '8. *Figurinhas* — `!menu figurinhas`',
-    '9. *Músicas* — `!menu musicas`',
-    '10. *IA* — `!menu ia`',
-    '11. *Configuração* — `!menu configuracao`',
-    '12. *Zoom* — `!menu zoom`',
-    '━━━━━━━━━━━━━━━━━━━━',
-    '💡 Usa `!menu completo` para ver tudo de uma vez.',
-  ].join('\n');
-}
-
-async function sendInteractiveMenu(sock, jid, quoted, info = {}) {
-  const body = modernMenuText('', info);
-  const opts = quoted ? { quoted } : undefined;
-  const quickReplies = [
-    { id: prefix + 'menu jogos', text: '🎮 Jogos' },
-    { id: prefix + 'menu rankings', text: '🏆 Rankings' },
-    { id: prefix + 'menu configuracao', text: '⚙️ Config' },
-  ];
-
-  try {
-    return await sock.sendMessage(
-      jid,
-      {
-        text: body,
-        footer: 'ZUMY · Toca ou escreve o atalho',
-        replyButtons: quickReplies.map(b => ({ buttonId: b.id, buttonText: { displayText: b.text } })),
-      },
-      opts
-    );
-  } catch {}
-
-  try {
-    return await sock.sendMessage(
-      jid,
-      {
-        interactive: {
-          body,
-          footer: 'ZUMY · Toca ou escreve o atalho',
-          nativeFlow: {
-            buttons: quickReplies.map(b => ({ type: 'quick_reply', text: b.text, id: b.id })),
-          },
-        },
-      },
-      opts
-    );
-  } catch {}
-
-  return sock.sendMessage(jid, { text: body }, opts);
-}
-
 function isForbiddenLike(error) {
   const status = Number(error?.output?.statusCode ?? error?.data?.code ?? error?.status ?? error?.statusCode);
   if (status === 403) return true;
@@ -184,11 +113,7 @@ const adminCommands = new Set([
 ]);
 
 const basic = {
-  menu: async ({ arg, sock, jid, commandKey, menuInfo, reply }) => {
-    const key = normalizeCommand(arg);
-    if (!key) return sendInteractiveMenu(sock, jid, commandKey ? { key: commandKey } : null, menuInfo);
-    return reply(menu(arg, menuInfo));
-  },
+  menu: ({ arg, menuInfo, reply }) => reply(menu(arg, menuInfo)),
   ajuda: ({ reply }) => reply('Usa !menu para ver os atalhos. Exemplos: !jogos, !musicas e !administracao.\n!menu completo lista tudo.\nResponde a uma mensagem ou marca alguém quando o comando pedir.'),
   dono: ({ reply, ownerLabel }) => reply('👑 Responsável pelo ZUMY: ' + ownerLabel + '\nPara ver os administradores deste grupo, usa !admins.'),
   ping: ({ reply }) => reply('🏓 Pong! ZUMY online.'),
