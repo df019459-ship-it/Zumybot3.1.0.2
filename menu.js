@@ -23,10 +23,10 @@ export const sections = [
     'jogos|verdade|desafio|verdadeoudesafio|roleta|dado|parouimpar|pedra|papel|tesoura|adivinhar|quiz|forca|sorteio|bingo'],
 
   ['ZOEIRAS', '😂',
-    'queme|eununca|confissao|segredo|azar|sorte|previsao|horoscopo|testedeamor|testedebeleza|testedeloucura|quemseria|duelo|batalha|espiar|aura|confessar|signo|previsaodotempo|calor|chuva|dataehora'],
+    'queme|eununca|confissao|segredo|azar|sorte|previsao|horoscopo|testedeamor|testedebeleza|testedeloucura|quemseria|duelo|batalha|espiar|aura|confessar|signo|previsaodotempo|calor|chuva|dataehora|zepv'],
 
   ['FIGURINHAS', '🖼️',
-    'fig|sticker|toimg|attp|ttp'],
+    'fig|figurinhas|sticker|toimg|attp|attp2|attp3|attp4|ttp|figaudio|vervizu'],
 
   ['MÚSICAS', '🎵',
     'play|p|buscar|musica|letra'],
@@ -44,7 +44,7 @@ export const sections = [
     'antilinkgp|antilinkhard|antiflod|limitecaracteres|antipalavra|addpalavra|delpalavra|listapalavra|listapalavrao'],
 
   ['CONFIGURAÇÃO DO GRUPO', '⚙️',
-    'configurar|sync|programar|mensagem|antifanta|reacoes|autorepro|antiporno|autodownload|imagembv|vozzumy|testarvoz|bemvindo|bemvindo2|legendabv|legendasaiu|legendabv2|legendasaiu2|legendasaiureset|legendasaiu2reset|autosticker|atodos|modobrincadeira|soadm|liberar|revogar|liberados|cooldown|limitecmd|tempocmd|msgtemp|advertir|advertencia|advertenciaauto|apelido'],
+    'configurar|sync|programar|mensagem|antifanta|reacoes|autorepro|antiporno|autodownload|imagembv|vozzumy|testarvoz|bemvindo|bemvindo2|legendabv|legendasaiu|legendabv2|legendasaiu2|legendasaiureset|legendasaiu2reset|autosticker|atodos|modobrincadeira|soadm|liberar|revogar|liberados|cooldown|limitecmd|tempocmd|msgtemp|advertir|advertencia|advertenciaauto|apelido|natiststatus'],
 
   ['FERRAMENTAS DE ADMINISTRAÇÃO', '👮',
     'nomegp|admins|adms|totag|hidetag|del|blockcmdgp|unblockcmdgp|listbcmdgp|enquete|sorteionumero'],
@@ -128,6 +128,12 @@ const usage = {
   calor: ' CIDADE',
   chuva: ' CIDADE',
   signo: ' NOME',
+  zepv: ' @participante ou TEXTO',
+  attp2: ' TEXTO',
+  attp3: ' TEXTO',
+  attp4: ' TEXTO',
+  figaudio: ' (responda a um áudio)',
+  vervizu: ' (responda a mídia única)',
   autorepro: ' 1/0',
   antiporno: ' on/off/status',
   autodownload: ' 1/0',
