@@ -4,33 +4,67 @@ import QRCode from 'qrcode';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import makeWASocket, { useMultiFileAuthState, DisconnectReason, downloadMediaMessage } from '@whiskeysockets/baileys';
+import makeWASocket, {
+  useMultiFileAuthState,
+  DisconnectReason,
+  downloadMediaMessage,
+  fetchLatestWaWebVersion,
+} from '@whiskeysockets/baileys';
 import { createGroupHandler, identidadePrivada } from './grupos.js';
 import { ownerName, ownerNumber, prefix } from './menu.js';
 import { chamouZumy } from './voz.js';
-import * as baileys from '@whiskeysockets/baileys';
 
-const app=express();app.use(express.json({ limit: '16kb' }));
-const port=Number(process.env.PORT||3000);
-const folder=process.env.SESSION_DIR||'./session';mkdirSync(folder,{recursive:true});
+const app = express();
+app.use(express.json({ limit: '16kb' }));
+
+const port = Number(process.env.PORT || 3000);
+const folder = process.env.SESSION_DIR || './session';
+mkdirSync(folder, { recursive: true });
+
+const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
+
+let shuttingDown = false;
+process.on('unhandledRejection', (reason) => {
+  logger.error({ err: reason }, 'Unhandled rejection no ZUMY');
+});
+process.on('uncaughtException', (error) => {
+  logger.fatal({ err: error }, 'Uncaught exception no ZUMY; encerrando para reiniciar');
+  if (shuttingDown) return;
+  shuttingDown = true;
+  setTimeout(() => process.exit(1), 500).unref();
+});
+
 const ownerPath = join(folder, 'zumy-dono.json');
 const defaultOwner = {
   name: process.env.OWNER_NAME || ownerName,
   number: String(process.env.OWNER_NUMBER || ownerNumber).replace(/\D/g, ''),
   lid: process.env.OWNER_LID || '',
 };
+
 function validateOwner(value) {
-  if (typeof value?.name !== 'string' || typeof value.number !== 'string' ||
-      (value.lid !== undefined && typeof value.lid !== 'string')) return;
+  if (
+    typeof value?.name !== 'string' ||
+    typeof value.number !== 'string' ||
+    (value.lid !== undefined && typeof value.lid !== 'string')
+  ) {
+    return;
+  }
   const owner = {
     name: value.name.replace(/[\r\n*]/g, ' ').trim(),
     number: value.number.trim().replace(/[+ .()-]/g, ''),
     lid: (value.lid || '').trim(),
   };
-  if (owner.name.length < 1 || owner.name.length > 60 || !/^\d{10,15}$/.test(owner.number) ||
-      (owner.lid && !/^\d+@lid$/.test(owner.lid))) return;
+  if (
+    owner.name.length < 1 ||
+    owner.name.length > 60 ||
+    !/^\d{10,15}$/.test(owner.number) ||
+    (owner.lid && !/^\d+@lid$/.test(owner.lid))
+  ) {
+    return;
+  }
   return owner;
 }
+
 let ownerSaved;
 try {
   ownerSaved = validateOwner(JSON.parse(readFileSync(ownerPath, 'utf8')));
@@ -38,6 +72,7 @@ try {
 } catch (error) {
   if (error.code !== 'ENOENT') throw error;
 }
+
 const authPointer = join(folder, 'zumy-auth-active');
 function activeAuthFolder() {
   try {
@@ -49,34 +84,52 @@ function activeAuthFolder() {
     throw error;
   }
 }
+
 function prepareNewAuthFolder() {
   const path = mkdtempSync(join(folder, 'whatsapp-'));
   const name = path.slice(path.lastIndexOf('/') + 1);
   writeFileSync(authPointer + '.tmp', name, { mode: 0o600 });
   renameSync(authPointer + '.tmp', authPointer);
 }
-const adminToken=process.env.ADMIN_TOKEN;
-let status='iniciando',sock=null,qr=null,attempt=0,paused=false;
+
+const adminToken = process.env.ADMIN_TOKEN;
+let status = 'iniciando';
+let sock = null;
+let qr = null;
+let attempt = 0;
+let paused = false;
 let reconnectTimer;
 let pairingInProgress = false;
+let connectEpoch = 0;
+
 const discloudPairingInput = process.env.DISCLOUD_PAIR_NUMBER || '';
 const discloudPairingNumber = discloudPairingInput.replace(/\D/g, '');
 const discloudPairingEnabled = /^55\d{10,11}$/.test(discloudPairingNumber);
 let discloudPairingRequested = false;
 let discloudPairingReset = false;
-const logger=pino({level:process.env.LOG_LEVEL||'info'});
+
 if (discloudPairingInput && !discloudPairingEnabled) {
   logger.warn('DISCLOUD_PAIR_NUMBER inválido. Informe 55 + DDD + número da conta do WhatsApp.');
 }
+
 const limpeza = new Map();
 const limpando = new Set();
 const janelaLimpeza = 24 * 60 * 60_000;
+
 function registraParaLimpeza(msg, now) {
-  const { remoteJid, id, participant } = msg.key;
+  const { remoteJid, id, participant } = msg.key || {};
   const sentAt = Number(msg.messageTimestamp) * 1000;
-  if (!id || !participant || !Number.isFinite(sentAt) || sentAt > now + 10_000 || now - sentAt > janelaLimpeza) return;
-  if (msg.message.protocolMessage || msg.message.reactionMessage || msg.message.senderKeyDistributionMessage &&
-      Object.keys(msg.message).length === 1) return;
+  if (!remoteJid || !id || !participant || !Number.isFinite(sentAt) || sentAt > now + 10_000 || now - sentAt > janelaLimpeza) {
+    return;
+  }
+  if (
+    !msg.message ||
+    msg.message.protocolMessage ||
+    msg.message.reactionMessage ||
+    (msg.message.senderKeyDistributionMessage && Object.keys(msg.message).length === 1)
+  ) {
+    return;
+  }
   let recent = limpeza.get(remoteJid);
   if (!recent) {
     if (limpeza.size >= 150) limpeza.delete(limpeza.keys().next().value);
@@ -92,7 +145,8 @@ async function limparRecentes(socket, jid, comando) {
   const recent = limpeza.get(jid);
   if (!recent) return { sent: 0, failed: 0 };
   const entries = [...recent.entries()].filter(([id, item]) => id !== comando && Date.now() - item.at <= janelaLimpeza);
-  let sent = 0, failed = 0;
+  let sent = 0;
+  let failed = 0;
   limpando.add(jid);
   try {
     for (const [id, item] of entries) {
@@ -104,29 +158,59 @@ async function limparRecentes(socket, jid, comando) {
         await socket.sendMessage(jid, { delete: item.key });
         recent.delete(id);
         sent++;
-      } catch { failed++; }
+      } catch {
+        failed++;
+      }
     }
     return { sent, failed };
-  } finally { limpando.delete(jid); }
+  } finally {
+    limpando.delete(jid);
+  }
 }
+
 const handleGroup = createGroupHandler({
   folder,
   logger,
   env: process.env,
   getOwner: () => ownerSaved,
   downloadMedia: msg => downloadMediaMessage(msg, 'buffer', {}),
-  restart: () => process.exit(1),
-  activate: () => { paused = false; },
+  restart: () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    process.exit(1);
+  },
+  activate: () => {
+    paused = false;
+  },
   bulkDelete: limparRecentes,
 });
-const protect=(req,res,next)=>{if(!adminToken)return res.status(503).json({error:'Configure ADMIN_TOKEN nas variáveis da aplicação na Discloud'});if(req.get('authorization')!==`Bearer ${adminToken}`)return res.status(401).json({error:'Token incorreto. Use o ADMIN_TOKEN do serviço ZUMYBOT-3.0.'});next()};
-app.get('/',(_req,res)=>res.type('html').send(`<html lang="pt-br"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZUMY</title><body style="font:18px system-ui;background:#101a28;color:white;padding:24px"><h1>🤖 ZUMY</h1><p>Status público: <b>${status}</b></p><p>Use /health para conferir a conexão. <a href="/parear" style="color:#8af0bb">Abrir painel de autenticação e configuração</a>.</p></body></html>`));
+
+const protect = (req, res, next) => {
+  if (!adminToken) {
+    return res.status(503).json({ error: 'Configure ADMIN_TOKEN nas variáveis da aplicação na Discloud' });
+  }
+  if (req.get('authorization') !== `Bearer ${adminToken}`) {
+    return res.status(401).json({ error: 'Token incorreto. Use o ADMIN_TOKEN do serviço ZUMY.' });
+  }
+  next();
+};
+
+app.get('/', (_req, res) =>
+  res.type('html').send(
+    `<html lang="pt-br"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZUMY</title><body style="font:18px system-ui;background:#101a28;color:white;padding:24px"><h1>🤖 ZUMY</h1><p>Status público: <b>${status}</b></p><p>Use /health para conferir a conexão. <a href="/parear" style="color:#8af0bb">Abrir painel de autenticação e configuração</a>.</p></body></html>`
+  )
+);
+
 app.get('/parear', (_req, res) => {
   const nonce = randomBytes(18).toString('base64');
   res.set({
     'Cache-Control': 'no-store',
-    'Content-Security-Policy': "default-src 'none'; script-src 'nonce-" + nonce +
-      "'; style-src 'nonce-" + nonce + "'; connect-src 'self'; img-src data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+    'Content-Security-Policy':
+      "default-src 'none'; script-src 'nonce-" +
+      nonce +
+      "'; style-src 'nonce-" +
+      nonce +
+      "'; connect-src 'self'; img-src data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
     'Referrer-Policy': 'no-referrer',
   });
   res.type('html').send(`<!doctype html>
@@ -336,24 +420,32 @@ app.get('/parear', (_req, res) => {
       return 'Configuração do grupo salva. O bot já pode usá-la.';
     });
   });
-
 </script>
 </html>`);
 });
-app.get('/health',(_req,res)=>res.json({ok:true,status,funcoes:paused?'pausadas':'ativas',prefixo:prefix,revisao:'agenda-v12'}));
+
+app.get('/health', (_req, res) =>
+  res.json({ ok: true, status, funcoes: paused ? 'pausadas' : 'ativas', prefixo: prefix, revisao: 'agenda-v12' })
+);
+
 app.get('/admin/owner', protect, (_req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json(ownerSaved || defaultOwner);
 });
+
 app.post('/admin/owner', protect, (req, res) => {
   res.set('Cache-Control', 'no-store');
   const candidate = validateOwner(req.body);
   if (!candidate) {
-    return res.status(400).json({ error: 'Use um nome de até 60 caracteres, número com DDI e DDD e, se informado, LID no formato 12345@lid.' });
+    return res
+      .status(400)
+      .json({ error: 'Use um nome de até 60 caracteres, número com DDI e DDD e, se informado, LID no formato 12345@lid.' });
   }
   const previous = ownerSaved || defaultOwner;
   if (candidate.number !== previous.number && candidate.lid && candidate.lid === previous.lid) {
-    return res.status(400).json({ error: 'Ao trocar o número do dono, informe o LID da nova conta ou deixe o campo vazio.' });
+    return res
+      .status(400)
+      .json({ error: 'Ao trocar o número do dono, informe o LID da nova conta ou deixe o campo vazio.' });
   }
   try {
     writeFileSync(ownerPath + '.tmp', JSON.stringify(candidate), { mode: 0o600 });
@@ -368,19 +460,25 @@ app.post('/admin/owner', protect, (req, res) => {
 
 const groupFields = { nickname: 32, welcomeText: 500, goodbyeText: 500, welcomeText2: 500, goodbyeText2: 500 };
 const groupId = /^\d+(?:-\d+)?@g\.us$/;
+
 async function connectedGroups(res, operation) {
   res.set('Cache-Control', 'no-store');
   const current = sock;
-  if (status !== 'conectado' || !current) return res.status(409).json({ error: 'Conecte o WhatsApp para sincronizar os grupos.' });
+  if (status !== 'conectado' || !current) {
+    return res.status(409).json({ error: 'Conecte o WhatsApp para sincronizar os grupos.' });
+  }
   try {
     const groups = await current.groupFetchAllParticipating();
-    if (current !== sock || status !== 'conectado') return res.status(409).json({ error: 'A conexão mudou. Sincronize novamente.' });
+    if (current !== sock || status !== 'conectado') {
+      return res.status(409).json({ error: 'A conexão mudou. Sincronize novamente.' });
+    }
     return operation(groups);
   } catch (error) {
     logger.warn({ code: error.code }, 'Falha no painel de grupos');
     return res.status(502).json({ error: 'Não consegui sincronizar os grupos. Confira a conexão e os logs da Discloud.' });
   }
 }
+
 function groupSettings(jid) {
   const saved = handleGroup.groupSettings(jid);
   return {
@@ -388,43 +486,59 @@ function groupSettings(jid) {
     mode: saved.bemvindo2 ? 'two' : saved.bemvindo ? 'one' : 'off',
   };
 }
-app.get('/admin/groups', protect, (_req, res) => connectedGroups(res, groups => {
-  return res.json({ groups: Object.values(groups).filter(group => groupId.test(group.id || ''))
-    .map(group => ({ id: group.id, name: group.subject || group.id })) });
-}));
-app.get('/admin/group', protect, (req, res) => connectedGroups(res, groups => {
-  const jid = req.query.jid;
-  if (typeof jid !== 'string' || !groupId.test(jid) || !Object.hasOwn(groups, jid)) {
-    return res.status(404).json({ error: 'O WhatsApp conectado não participa desse grupo.' });
-  }
-  return res.json(groupSettings(jid));
-}));
-app.post('/admin/group', protect, (req, res) => connectedGroups(res, groups => {
-  const { jid, mode } = req.body || {};
-  if (typeof jid !== 'string' || !groupId.test(jid) || !Object.hasOwn(groups, jid)) {
-    return res.status(404).json({ error: 'O WhatsApp conectado não participa desse grupo.' });
-  }
-  const fields = Object.entries(groupFields);
-  if (!['off', 'one', 'two'].includes(mode) ||
-      fields.some(([key, length]) => typeof req.body[key] !== 'string' || req.body[key].length > length)) {
-    return res.status(400).json({ error: 'Revise os campos. Apelido: até 32 caracteres. Legendas: até 500.' });
-  }
-  const changes = Object.fromEntries(fields.map(([key]) => [key, req.body[key].trim()]));
-  try {
-    handleGroup.saveGroupSettings(jid, { ...changes, bemvindo: mode === 'one', bemvindo2: mode === 'two' });
+
+app.get('/admin/groups', protect, (_req, res) =>
+  connectedGroups(res, groups =>
+    res.json({
+      groups: Object.values(groups)
+        .filter(group => groupId.test(group.id || ''))
+        .map(group => ({ id: group.id, name: group.subject || group.id })),
+    })
+  )
+);
+
+app.get('/admin/group', protect, (req, res) =>
+  connectedGroups(res, groups => {
+    const jid = req.query.jid;
+    if (typeof jid !== 'string' || !groupId.test(jid) || !Object.hasOwn(groups, jid)) {
+      return res.status(404).json({ error: 'O WhatsApp conectado não participa desse grupo.' });
+    }
     return res.json(groupSettings(jid));
-  } catch (error) {
-    logger.error({ code: error.code }, 'Falha ao salvar configuração do grupo');
-    return res.status(500).json({ error: 'Não consegui gravar o grupo. Confira SESSION_DIR na Discloud.' });
-  }
-}));
-app.get('/admin/status',protect,(_req,res)=>res.json({status,paused,qrDisponivel:!!qr}));
-app.post('/admin/pause',protect,(req,res)=>{
-  if(typeof req.body?.paused!=='boolean')return res.status(400).json({error:'Informe paused como true ou false'});
-  paused=req.body.paused;
-  res.json({paused});
+  })
+);
+
+app.post('/admin/group', protect, (req, res) =>
+  connectedGroups(res, groups => {
+    const { jid, mode } = req.body || {};
+    if (typeof jid !== 'string' || !groupId.test(jid) || !Object.hasOwn(groups, jid)) {
+      return res.status(404).json({ error: 'O WhatsApp conectado não participa desse grupo.' });
+    }
+    const fields = Object.entries(groupFields);
+    if (
+      !['off', 'one', 'two'].includes(mode) ||
+      fields.some(([key, length]) => typeof req.body[key] !== 'string' || req.body[key].length > length)
+    ) {
+      return res.status(400).json({ error: 'Revise os campos. Apelido: até 32 caracteres. Legendas: até 500.' });
+    }
+    const changes = Object.fromEntries(fields.map(([key]) => [key, req.body[key].trim()]));
+    try {
+      handleGroup.saveGroupSettings(jid, { ...changes, bemvindo: mode === 'one', bemvindo2: mode === 'two' });
+      return res.json(groupSettings(jid));
+    } catch (error) {
+      logger.error({ code: error.code }, 'Falha ao salvar configuração do grupo');
+      return res.status(500).json({ error: 'Não consegui gravar o grupo. Confira SESSION_DIR na Discloud.' });
+    }
+  })
+);
+
+app.get('/admin/status', protect, (_req, res) => res.json({ status, paused, qrDisponivel: !!qr }));
+app.post('/admin/pause', protect, (req, res) => {
+  if (typeof req.body?.paused !== 'boolean') return res.status(400).json({ error: 'Informe paused como true ou false' });
+  paused = req.body.paused;
+  res.json({ paused });
 });
-app.get('/admin/qr',protect,(_req,res)=>res.json({qr:qr||null}));
+app.get('/admin/qr', protect, (_req, res) => res.json({ qr: qr || null }));
+
 function pairingProblem() {
   if (status === 'conectado') return 'O ZUMY já está conectado ao WhatsApp.';
   if (status === 'sessao_expirada' || status === 'conexao_substituida') {
@@ -474,35 +588,47 @@ app.post('/admin/pair', protect, async (req, res) => {
 
 app.post('/admin/pair-reset', protect, (_req, res) => {
   res.set('Cache-Control', 'no-store');
-  if (status === 'conectado') return res.status(409).json({ error: 'O WhatsApp já está conectado. A sessão ativa foi preservada.' });
+  if (status === 'conectado') {
+    return res.status(409).json({ error: 'O WhatsApp já está conectado. A sessão ativa foi preservada.' });
+  }
   if (pairingInProgress || !['sessao_expirada', 'conexao_substituida', 'aguardando_pareamento'].includes(status)) {
     return res.status(409).json({ error: 'Aguarde a tentativa atual terminar antes de preparar uma nova sessão.' });
   }
   try {
     prepareNewAuthFolder();
+    connectEpoch++;
     const current = sock;
     sock = null;
     qr = null;
     status = 'preparando_pareamento';
     attempt = 0;
+    discloudPairingRequested = false;
+    discloudPairingReset = false;
     if (reconnectTimer) clearTimeout(reconnectTimer);
     reconnectTimer = undefined;
     scheduleReconnect();
-    try { current?.end(new Error('Nova sessão solicitada')); }
-    catch (error) { logger.warn({ name: error.name }, 'Falha ao fechar socket anterior'); }
+    try {
+      current?.end(new Error('Nova sessão solicitada'));
+    } catch (error) {
+      logger.warn({ name: error.name }, 'Falha ao fechar socket anterior');
+    }
     return res.status(202).json({ status });
   } catch (error) {
     logger.error({ name: error.name, code: error.code }, 'Falha ao preparar nova sessão');
     return res.status(500).json({ error: 'Não foi possível preparar a sessão. Confira SESSION_DIR e os logs da Discloud.' });
   }
 });
-app.listen(port,'0.0.0.0',()=>logger.info({port},'ZUMY HTTP iniciado'));
+
+app.listen(port, '0.0.0.0', () => logger.info({ port }, 'ZUMY HTTP iniciado'));
+
 function scheduleReconnect() {
   if (reconnectTimer) return;
-  const delay = Math.min(30000, 2000 * 2 ** Math.min(attempt++, 4));
+  const exp = Math.min(attempt, 4);
+  attempt = Math.min(attempt + 1, 6);
+  const delay = Math.min(30000, 2000 * 2 ** exp);
   reconnectTimer = setTimeout(() => {
     reconnectTimer = undefined;
-    if (!sock) void startConnection();
+    if (!sock && status !== 'conectado') void startConnection();
   }, delay);
 }
 
@@ -516,40 +642,48 @@ async function startConnection() {
   }
 }
 
-async function requestDiscloudPairing(current) {
+async function requestDiscloudPairing(current, epoch) {
   if (!discloudPairingEnabled || discloudPairingRequested || pairingInProgress) return;
   discloudPairingRequested = true;
   pairingInProgress = true;
   try {
     const code = await current.requestPairingCode(discloudPairingNumber);
-    if (current === sock && status === 'aguardando_pareamento') {
+    if (epoch === connectEpoch && current === sock && status === 'aguardando_pareamento') {
       logger.warn({ codigoPareamento: code }, 'Use este código temporário em Aparelhos conectados no WhatsApp');
     }
   } catch (error) {
-    logger.warn({ code: error.output?.statusCode || error.code }, 'Falha ao gerar código. Reinicie a aplicação para tentar novamente.');
+    logger.warn(
+      { code: error.output?.statusCode || error.code },
+      'Falha ao gerar código. Reinicie a aplicação para tentar novamente.'
+    );
   } finally {
     pairingInProgress = false;
   }
 }
 
-async function connect(){
+async function connect() {
+  const epoch = ++connectEpoch;
   status = 'conectando';
   const { state, saveCreds } = await useMultiFileAuthState(activeAuthFolder());
+  if (epoch !== connectEpoch) return;
+
   let version;
   try {
-    const result = await baileys.fetchLatestWaWebVersion?.({ timeout: 8000 });
-    if (result?.isLatest && Array.isArray(result.version) &&
-        result.version.length === 3 && result.version.every(Number.isSafeInteger)) {
+    const result = await fetchLatestWaWebVersion?.({ timeout: 8000 });
+    if (
+      result?.isLatest &&
+      Array.isArray(result.version) &&
+      result.version.length === 3 &&
+      result.version.every(Number.isSafeInteger)
+    ) {
       version = result.version;
     }
   } catch {
     logger.warn('Não foi possível consultar a versão atual do WhatsApp Web');
   }
+  if (epoch !== connectEpoch) return;
 
-  logger.info(
-    { version: version?.join('.') ?? 'padrão do Baileys' },
-    'Versão WhatsApp Web da ZUMY'
-  );
+  logger.info({ version: version?.join('.') ?? 'padrão do Baileys' }, 'Versão WhatsApp Web da ZUMY');
 
   const current = makeWASocket({
     ...(version ? { version } : {}),
@@ -559,37 +693,57 @@ async function connect(){
     markOnlineOnConnect: false,
     syncFullHistory: false,
   });
+  if (epoch !== connectEpoch) {
+    try {
+      current.end(new Error('Conexão obsoleta'));
+    } catch {}
+    return;
+  }
   sock = current;
+
   const connectWatchdog = setTimeout(() => {
-    if (current !== sock || status !== 'conectando') return;
+    if (epoch !== connectEpoch || current !== sock || status !== 'conectando') return;
     logger.warn('Conexão demorou mais de 75 segundos; tentando novamente com a sessão salva');
     sock = null;
     qr = null;
     status = 'aguardando_reconexao';
     scheduleReconnect();
-    try { current.end(new Error('Tempo limite para conexão')); }
-    catch (error) { logger.warn({ name: error.name }, 'Falha ao fechar conexão travada'); }
+    try {
+      current.end(new Error('Tempo limite para conexão'));
+    } catch (error) {
+      logger.warn({ name: error.name }, 'Falha ao fechar conexão travada');
+    }
   }, 75000);
   connectWatchdog.unref();
+
   const processed = new Map();
   let connectedAt = 0;
+
   current.ev.on('creds.update', () => {
     saveCreds().catch(error => logger.error({ err: error }, 'Falha ao salvar sessão WhatsApp'));
   });
-  current.ev.on('connection.update',({connection,lastDisconnect,qr:nextQr})=>{
-    if(current!==sock)return;
-    if(nextQr || connection === "open" || connection === "close") clearTimeout(connectWatchdog);
+
+  current.ev.on('connection.update', ({ connection, lastDisconnect, qr: nextQr }) => {
+    if (epoch !== connectEpoch || current !== sock) return;
+    if (nextQr || connection === 'open' || connection === 'close') clearTimeout(connectWatchdog);
     if (nextQr) {
       status = 'aguardando_pareamento';
       qr = nextQr;
       logger.info('QR de pareamento disponível');
-      void requestDiscloudPairing(current);
+      void requestDiscloudPairing(current, epoch);
     }
-    if(connection==='open'){connectedAt=Date.now();status='conectado';qr=null;attempt=0;logger.info('ZUMY WhatsApp conectado')}
-    if(connection==='close'){
-      sock=null;qr=null;
-      const code=lastDisconnect?.error?.output?.statusCode;
-      logger.warn({code},'Conexão WhatsApp encerrada');
+    if (connection === 'open') {
+      connectedAt = Date.now();
+      status = 'conectado';
+      qr = null;
+      attempt = 0;
+      logger.info('ZUMY WhatsApp conectado');
+    }
+    if (connection === 'close') {
+      sock = null;
+      qr = null;
+      const code = lastDisconnect?.error?.output?.statusCode;
+      logger.warn({ code }, 'Conexão WhatsApp encerrada');
       if (code === DisconnectReason.loggedOut) {
         status = 'sessao_expirada';
         if (discloudPairingEnabled && !discloudPairingRequested && !discloudPairingReset) {
@@ -607,53 +761,73 @@ async function connect(){
         logger.warn('Sessão WhatsApp encerrada. Configure DISCLOUD_PAIR_NUMBER na Discloud e reinicie para parear.');
         return;
       }
-      if(code===DisconnectReason.connectionReplaced){
-        status='conexao_substituida';
+      if (code === DisconnectReason.connectionReplaced) {
+        status = 'conexao_substituida';
         logger.warn('Conexão substituída. Confira se a sessão está aberta em outra instância.');
         return;
       }
-      status='aguardando_reconexao';
+      status = 'aguardando_reconexao';
       scheduleReconnect();
     }
   });
+
   current.ev.on('group-participants.update', event => {
-    if (paused || current !== sock) return;
-    handleGroup.onParticipantsUpdate(current, event)
+    if (paused || epoch !== connectEpoch || current !== sock) return;
+    handleGroup
+      .onParticipantsUpdate(current, event)
       .catch(error => logger.warn({ err: error }, 'Falha na mensagem de boas-vindas'));
   });
+
   function commandText(message) {
     while (message?.ephemeralMessage?.message || message?.documentWithCaptionMessage?.message) {
       message = message.ephemeralMessage?.message || message.documentWithCaptionMessage.message;
     }
-    return (message?.conversation || message?.extendedTextMessage?.text || message?.imageMessage?.caption ||
-      message?.videoMessage?.caption || message?.documentMessage?.caption || '').trim();
+    return (
+      message?.conversation ||
+      message?.extendedTextMessage?.text ||
+      message?.imageMessage?.caption ||
+      message?.videoMessage?.caption ||
+      message?.documentMessage?.caption ||
+      ''
+    ).trim();
   }
 
   current.ev.on('messages.upsert', async ({ messages, type }) => {
-    if (current !== sock || !['notify', 'append'].includes(type)) return;
+    if (epoch !== connectEpoch || current !== sock || !['notify', 'append'].includes(type)) return;
     const now = Date.now();
     for (const [key, receivedAt] of processed) {
       if (now - receivedAt <= 120_000) break;
       processed.delete(key);
     }
     for (const msg of messages || []) {
-      if (current !== sock) break;
+      if (epoch !== connectEpoch || current !== sock) break;
       const { remoteJid, remoteJidAlt, id, fromMe } = msg?.key || {};
       if (!msg?.message || !remoteJid) continue;
       const text = commandText(msg.message);
       const group = remoteJid.endsWith('@g.us');
-      const identityRequest = !group && type === 'notify' && !fromMe &&
+      const identityRequest =
+        !group &&
+        type === 'notify' &&
+        !fromMe &&
         /^\d+(?::\d+)?@(lid|s\.whatsapp\.net|c\.us)$/.test(remoteJid) &&
         text.toLowerCase() === prefix + 'meuid';
       if (!group && !identityRequest) continue;
-      const control = group && new RegExp("^" + prefix + "ativar(?:\\s+bot)?$", "i").test(text);
+      const control = group && new RegExp('^' + prefix + 'ativar(?:\\s+bot)?$', 'i').test(text);
       if (paused && !control) continue;
       const isCommand = text.startsWith(prefix) || /^zoom(?:$|[\s,:])/i.test(text);
       const hasTrigger = isCommand || chamouZumy(text);
       if (type === 'append' || (fromMe && hasTrigger)) {
         const sentAt = Number(msg.messageTimestamp) * 1000;
-        if (!fromMe || !hasTrigger || !connectedAt || !Number.isFinite(sentAt) ||
-            sentAt < Math.max(connectedAt - 999, now - 30_000) || sentAt > now + 10_000) continue;
+        if (
+          !fromMe ||
+          !hasTrigger ||
+          !connectedAt ||
+          !Number.isFinite(sentAt) ||
+          sentAt < Math.max(connectedAt - 999, now - 30_000) ||
+          sentAt > now + 10_000
+        ) {
+          continue;
+        }
       }
       const key = id && remoteJid + ':' + id;
       if (key && processed.has(key)) continue;
@@ -672,29 +846,48 @@ async function connect(){
       } catch (error) {
         logger.error({ err: error }, 'Erro ao processar mensagem de grupo');
         if (isCommand) {
-          await current.sendMessage(remoteJid, { text: 'Não consegui concluir o comando agora.' }, { quoted: msg })
+          await current
+            .sendMessage(remoteJid, { text: 'Não consegui concluir o comando agora.' }, { quoted: msg })
             .catch(err => logger.warn({ err }, 'Falha ao informar erro do comando'));
         }
       }
     }
   });
 }
+
 let communityRunning = false;
+let communityBackoffUntil = 0;
 const communityTimer = setInterval(async () => {
   if (communityRunning || paused || status !== 'conectado' || !sock) return;
+  if (Date.now() < communityBackoffUntil) return;
   communityRunning = true;
-  try { await handleGroup.tick(sock); }
-  catch (error) { logger.warn({ name: error.name, code: error.code, motivo: String(error.message || '').slice(0, 250) }, 'Falha ao rodar os automáticos'); }
-  finally { communityRunning = false; }
+  try {
+    await handleGroup.tick(sock);
+    communityBackoffUntil = 0;
+  } catch (error) {
+    communityBackoffUntil = Date.now() + 5 * 60_000;
+    logger.warn(
+      { name: error.name, code: error.code, motivo: String(error.message || '').slice(0, 250) },
+      'Falha ao rodar os automáticos; pausa temporária de 5 min'
+    );
+  } finally {
+    communityRunning = false;
+  }
 }, 60_000);
 communityTimer.unref();
+
 let agendaRunning = false;
 const agendaTimer = setInterval(async () => {
   if (agendaRunning || paused || status !== 'conectado' || !sock) return;
   agendaRunning = true;
-  try { await handleGroup.runAgenda(sock); }
-  catch (error) { logger.warn({ name: error.name }, 'Falha ao verificar a agenda dos grupos'); }
-  finally { agendaRunning = false; }
+  try {
+    await handleGroup.runAgenda(sock);
+  } catch (error) {
+    logger.warn({ name: error.name }, 'Falha ao verificar a agenda dos grupos');
+  } finally {
+    agendaRunning = false;
+  }
 }, 20000);
 agendaTimer.unref();
+
 void startConnection();
