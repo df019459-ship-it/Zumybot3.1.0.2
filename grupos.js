@@ -86,7 +86,7 @@ const basic = {
   dono: ({ reply, ownerLabel }) => reply('👑 Responsável pelo ZUMY: ' + ownerLabel + '\nPara ver os administradores deste grupo, use !admins.'),
   ping: ({ reply }) => reply('🏓 Pong! ZUMY online.'),
   hora: ({ reply }) => reply('🕐 ' + new Intl.DateTimeFormat('pt-BR', {
-    timeZone: process.env.BOT_TIMEZONE || 'America/Fortaleza', hour: '2-digit', minute: '2-digit',
+    timeZone: process.env.BOT_TIMEZONE || 'America/Maceio', hour: '2-digit', minute: '2-digit',
   }).format(new Date())),
   status: ({ reply }) => reply('✅ ZUMY conectada e respondendo neste grupo.'),
   infobot: ({ reply }) => reply('🤖 ' + botName + ' · Bot para grupos · Prefixo ' + prefix),
@@ -286,7 +286,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
   if (!/^\d{10,15}$/.test(defaultOwner.number)) throw new Error('OWNER_NUMBER deve conter DDI, DDD e número.');
   const config = readSettings(folder);
   const scheduleFmt = new Intl.DateTimeFormat('pt-BR', {
-    timeZone: env.BOT_TIMEZONE || 'America/Fortaleza', year: 'numeric', month: '2-digit', day: '2-digit',
+    timeZone: env.BOT_TIMEZONE || 'America/Maceio', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   });
   function horaAgenda(at = new Date()) {
@@ -466,7 +466,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     },
     zumy: ({ arg, reply }) => {
       const now = new Date();
-      const zone = env.BOT_TIMEZONE || 'America/Fortaleza';
+      const zone = env.BOT_TIMEZONE || 'America/Maceio';
       const parts = Object.fromEntries(new Intl.DateTimeFormat('pt-BR', {
         timeZone: zone, day: '2-digit', month: '2-digit', year: 'numeric',
         hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
