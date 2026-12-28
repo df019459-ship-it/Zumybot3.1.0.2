@@ -3,6 +3,7 @@
 cd "$(dirname "$0")" || exit 1
 
 export PATH="$PWD/.bin:$PATH"
+export BOT_TIMEZONE="${BOT_TIMEZONE:-America/Maceio}"
 
 echo "[ZUMY] Iniciando versão 3.2.0"
 
