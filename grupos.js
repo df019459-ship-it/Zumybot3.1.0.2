@@ -72,7 +72,7 @@ function modernMenuText(sectionKey = '', info = {}) {
     '11. *Configuração* — `!menu configuracao`',
     '12. *Zoom* — `!menu zoom`',
     '━━━━━━━━━━━━━━━━━━━━',
-    '💡 Use `!menu completo` para ver tudo de uma vez.',
+    '💡 Usa `!menu completo` para ver tudo de uma vez.',
   ].join('\n');
 }
 
@@ -85,13 +85,12 @@ async function sendInteractiveMenu(sock, jid, quoted, info = {}) {
     { id: prefix + 'menu configuracao', text: '⚙️ Config' },
   ];
 
-  // Baileys moderno rejeita buttonsMessage legado (400); tenta interactive/replyButtons e cai para texto.
   try {
     return await sock.sendMessage(
       jid,
       {
         text: body,
-        footer: 'ZUMY · Toque ou digite o atalho',
+        footer: 'ZUMY · Toca ou escreve o atalho',
         replyButtons: quickReplies.map(b => ({ buttonId: b.id, buttonText: { displayText: b.text } })),
       },
       opts
@@ -104,7 +103,7 @@ async function sendInteractiveMenu(sock, jid, quoted, info = {}) {
       {
         interactive: {
           body,
-          footer: 'ZUMY · Toque ou digite o atalho',
+          footer: 'ZUMY · Toca ou escreve o atalho',
           nativeFlow: {
             buttons: quickReplies.map(b => ({ type: 'quick_reply', text: b.text, id: b.id })),
           },
@@ -128,11 +127,11 @@ export function identidadePrivada(ids) {
   const identificadores = ids.filter(Boolean).map(normalizeJid);
   const telefone = identificadores.find(id => /^\d{10,15}@s\.whatsapp\.net$/.test(id));
   const lid = identificadores.find(id => /^\d+@lid$/.test(id));
-  const linhas = ['🔑 Sua identidade no ZUMY'];
+  const linhas = ['🔑 A tua identidade no ZUMY'];
   if (telefone) linhas.push('OWNER_NUMBER=' + telefone.split('@')[0]);
   if (lid) linhas.push('OWNER_LID=' + lid);
   if (!telefone && !lid) linhas.push('Nenhum identificador confirmado neste evento.');
-  linhas.push('Se você é o responsável pelo bot, use os valores disponíveis nas variáveis da Discloud. Mantenha esta mensagem no privado.');
+  linhas.push('Se és o responsável pelo bot, usa os valores disponíveis nas variáveis da Discloud. Mantém esta mensagem no privado.');
   return linhas.join('\n');
 }
 
@@ -190,13 +189,13 @@ const basic = {
     if (!key) return sendInteractiveMenu(sock, jid, commandKey ? { key: commandKey } : null, menuInfo);
     return reply(menu(arg, menuInfo));
   },
-  ajuda: ({ reply }) => reply('Use !menu para ver os atalhos. Exemplos: !jogos, !musicas e !administracao.\n!menu completo lista tudo.\nResponda a uma mensagem ou marque alguém quando o comando pedir.'),
-  dono: ({ reply, ownerLabel }) => reply('👑 Responsável pelo ZUMY: ' + ownerLabel + '\nPara ver os administradores deste grupo, use !admins.'),
+  ajuda: ({ reply }) => reply('Usa !menu para ver os atalhos. Exemplos: !jogos, !musicas e !administracao.\n!menu completo lista tudo.\nResponde a uma mensagem ou marca alguém quando o comando pedir.'),
+  dono: ({ reply, ownerLabel }) => reply('👑 Responsável pelo ZUMY: ' + ownerLabel + '\nPara ver os administradores deste grupo, usa !admins.'),
   ping: ({ reply }) => reply('🏓 Pong! ZUMY online.'),
   hora: ({ reply }) => reply('🕐 ' + new Intl.DateTimeFormat('pt-BR', {
     timeZone: process.env.BOT_TIMEZONE || 'America/Maceio', hour: '2-digit', minute: '2-digit',
   }).format(new Date())),
-  status: ({ reply }) => reply('✅ ZUMY conectada e respondendo neste grupo.'),
+  status: ({ reply }) => reply('✅ ZUMY conectada e a responder neste grupo.'),
   infobot: ({ reply }) => reply('🤖 ' + botName + ' · Bot para grupos · Prefixo ' + prefix),
 };
 
@@ -219,10 +218,10 @@ const jokes = {
   eununca: ['Eu nunca ri numa hora errada.', 'Eu nunca mandei mensagem no grupo errado.'],
   confissao: ['Confissão fictícia: sumi do grupo para terminar a série.', 'Confissão fictícia: ensaiei a resposta e esqueci de mandar.'],
   segredo: ['Segredo fictício: a pipoca acabou antes do filme.', 'Segredo fictício: o café é o verdadeiro administrador.'],
-  azar: ['Seu azar do dia: o carregador ficou em outro cômodo.', 'Seu azar do dia: o áudio de cinco minutos chegou na hora de dormir.'],
-  sorte: ['Sua sorte de hoje: alguém vai te oferecer a última fatia.', 'Sua sorte de hoje: a fila vai andar quando você chegar.'],
-  previsao: ['Previsão: vai aparecer uma figurinha para esse momento.', 'Previsão: alguém ainda vai perguntar qual era o assunto.'],
-  horoscopo: ['Horóscopo de brincadeira: mercúrio pede menos áudios e mais café.', 'Horóscopo de brincadeira: hoje é dia de responder o grupo.'],
+  azar: ['O teu azar do dia: o carregador ficou noutro quarto.', 'O teu azar do dia: o áudio de cinco minutos chegou na hora de dormir.'],
+  sorte: ['A tua sorte de hoje: alguém vai oferecer-te a última fatia.', 'A tua sorte de hoje: a fila vai andar quando chegares.'],
+  previsao: ['Previsão: vai aparecer uma figurinha para este momento.', 'Previsão: alguém ainda vai perguntar qual era o assunto.'],
+  horoscopo: ['Horóscopo de brincadeira: mercúrio pede menos áudios e mais café.', 'Horóscopo de brincadeira: hoje é dia de responder ao grupo.'],
   quemseria: ['Quem seria o primeiro a rir numa reunião séria?', 'Quem seria o guia ideal numa cidade desconhecida?'],
 };
 const comparisons = { testedeamor: 'Amor', testedebeleza: 'Beleza', testedeloucura: 'Loucura' };
@@ -239,7 +238,7 @@ const comandoFalado = command => 'exclamação ' + (command || 'menu');
 
 function groupActions() {
   const participantAction = action => async ({ sock, jid, target, targetMember, settings, update, reply }) => {
-    if (!target) return reply('Marque alguém ou responda à mensagem da pessoa.');
+    if (!target) return reply('Marca alguém ou responde à mensagem da pessoa.');
     const result = await sock.groupParticipantsUpdate(jid, [target], action);
     if (action !== 'remove' || Number(result?.[0]?.status) !== 200) return describeParticipantResult(result, reply);
     update({ banHistory: [...(settings.banHistory || []).slice(-49), { id: target, at: Date.now() }] });
@@ -251,13 +250,13 @@ function groupActions() {
   const setGroup = mode => async ({ sock, jid, arg, reply }) => {
     const input = arg.toLowerCase();
     const selection = mode || ({ abrir: 'a', fechar: 'f' })[input] || input;
-    if (!['a', 'f'].includes(selection)) return reply('Use !grupo a ou !grupo f.');
+    if (!['a', 'f'].includes(selection)) return reply('Usa !grupo a ou !grupo f.');
     try {
       await sock.groupSettingUpdate(jid, selection === 'a' ? 'not_announcement' : 'announcement');
     } catch (error) {
       const status = error?.output?.statusCode ?? error?.data?.code;
       if (Number(status) === 403) {
-        return reply('O WhatsApp negou a mudança. Confira se o número conectado ao ZUMY está como admin neste grupo.');
+        return reply('O WhatsApp negou a mudança. Confirma se o número ligado ao ZUMY está como admin neste grupo.');
       }
       throw error;
     }
@@ -270,7 +269,7 @@ function groupActions() {
     promover: participantAction('promote'),
     rebaixar: participantAction('demote'),
     d: async ({ sock, jid, quotedKey, reply }) => {
-      if (!quotedKey) return reply('Responda à mensagem que quer apagar com !d.');
+      if (!quotedKey) return reply('Responde à mensagem que queres apagar com !d.');
       await sock.sendMessage(jid, { delete: quotedKey });
     },
     grupo: setGroup(),
@@ -285,7 +284,7 @@ function groupActions() {
       try {
         codigo = await sock.groupInviteCode(jid);
       } catch {
-        return reply('Não consegui consultar o convite. Confira se o ZUMY é administrador do grupo.');
+        return reply('Não consegui consultar o convite. Confirma se o ZUMY é administrador do grupo.');
       }
       if (!codigo) return reply('O convite deste grupo está indisponível.');
 
@@ -316,7 +315,7 @@ function groupActions() {
     add: async ({ sock, jid, arg, target, reply }) => {
       const number = arg.replace(/^\+/, '');
       const id = /^\d{10,15}$/.test(number) ? userJid(number) : target;
-      if (!id) return reply('Use !add 55DDDNUMERO, marque ou responda à pessoa.');
+      if (!id) return reply('Usa !add 55DDDNUMERO, marca ou responde à pessoa.');
       return describeParticipantResult(await sock.groupParticipantsUpdate(jid, [id], 'add'), reply);
     },
   };
@@ -327,30 +326,30 @@ function ownerActions(restart) {
     const number = arg.replace(/^\+/, '');
     const target = /^\d{10,15}$/.test(number) ? userJid(number) : targetPhone;
     if (!target || target === ownerJid || target === normalizeJid(sock.user?.id)) {
-      return reply('Informe o telefone completo de outra pessoa com código do país.');
+      return reply('Informa o telefone completo de outra pessoa com código do país.');
     }
     await sock.updateBlockStatus(target, action);
-    return reply(action === 'block' ? 'Contato bloqueado.' : 'Contato desbloqueado.');
+    return reply(action === 'block' ? 'Contacto bloqueado.' : 'Contacto desbloqueado.');
   };
   return {
     reiniciar: async ({ arg, reply }) => {
-      if (!/^(?:bot\s+)?confirmar$/i.test(arg.trim())) return reply('Para reiniciar o ZUMY, envie !reiniciar bot confirmar.');
+      if (!/^(?:bot\s+)?confirmar$/i.test(arg.trim())) return reply('Para reiniciar o ZUMY, envia !reiniciar bot confirmar.');
       if (typeof restart !== 'function') return reply('O servidor ainda não forneceu a função de reinício ao bot.');
-      await reply('Reiniciando o ZUMY…', { aguardarVoz: true });
+      await reply('A reiniciar o ZUMY…', { aguardarVoz: true });
       return restart();
     },
     bloquear: block('block'),
     desbloquear: block('unblock'),
     grupos: async ({ sock, reply }) => {
       const groups = Object.values(await sock.groupFetchAllParticipating());
-      if (!groups.length) return reply('O ZUMY não participa de grupos.');
+      if (!groups.length) return reply('O ZUMY não participa em grupos.');
       const list = groups.slice(0, 50).map((group, i) => (i + 1) + '. ' + group.subject);
       return reply('Grupos: ' + groups.length + '\n' + list.join('\n') +
-        (groups.length > list.length ? '\nMostrando os primeiros 50.' : ''));
+        (groups.length > list.length ? '\nA mostrar os primeiros 50.' : ''));
     },
     broadcast: async ({ arg, sock, reply }) => {
       if (!arg.startsWith('confirmar ') || arg.length > 1010) {
-        return reply('Use !broadcast confirmar SUA MENSAGEM para enviar um aviso de até 1.000 caracteres a todos os grupos.');
+        return reply('Usa !broadcast confirmar A TUA MENSAGEM para enviar um aviso de até 1.000 caracteres a todos os grupos.');
       }
       const groups = Object.keys(await sock.groupFetchAllParticipating()).filter(groupJid);
       let sent = 0;
@@ -378,7 +377,7 @@ function parseZoom(phrase = '') {
   if (/^baixe musica\s+/i.test(normalized)) return 'play ' + text.split(/\s+/).slice(2).join(' ');
   if (/^enquete:/i.test(normalized)) {
     const options = text.slice(text.indexOf(':') + 1).trim().split(/\s+ou\s+/i);
-    return 'enquete Escolha uma opção | ' + options.join(' | ');
+    return 'enquete Escolhe uma opção | ' + options.join(' | ');
   }
   if (categoryCommands.includes(normalizeCommand(text))) return normalizeCommand(text);
   return 'menu';
@@ -439,7 +438,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       const agenda = settings.agenda || {};
       if (!arg.trim()) {
         return reply('📅 Fechamento: ' + (agenda.fechamento?.time || 'desligado') + '\nAbertura: ' +
-          (agenda.abertura?.time || 'desligada') + '\nUse !programar fechamento 23:00 ou !programar abertura 07:00.');
+          (agenda.abertura?.time || 'desligada') + '\nUsa !programar fechamento 23:00 ou !programar abertura 07:00.');
       }
       if (!input || !/^(?:[01]\d|2[0-3]):[0-5]\d$|^(?:off|0)$/i.test(input[2]) || (input[3] || '').length > 500) {
         return reply('Exemplo: !programar fechamento 23:00 | Boa noite! Para cancelar: !programar fechamento off.');
@@ -448,20 +447,20 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       const time = input[2].toLowerCase();
       const previous = agenda[action] || {};
       const other = action === 'abertura' ? 'fechamento' : 'abertura';
-      if (time === agenda[other]?.time) return reply('Escolha horários diferentes para abrir e fechar.');
+      if (time === agenda[other]?.time) return reply('Escolhe horários diferentes para abrir e fechar.');
       const off = ['off', '0'].includes(time);
       update({ agenda: { ...agenda, [action]: { ...previous, time: off ? '' : time,
         message: input[3]?.trim() || previous.message, last: previous.time === time ? previous.last : undefined } } });
       return reply(off ? 'Agendamento de ' + action + ' cancelado.' :
-        'Agendamento diário salvo: ' + action + ' às ' + time + '. O bot precisa estar conectado e ser admin.');
+        'Agendamento diário guardado: ' + action + ' às ' + time + '. O bot precisa de estar ligado e ser admin.');
     },
     mensagem({ arg, settings, update, reply }) {
       const input = /^(abertura|fechamento)\s+([\s\S]+)$/i.exec(arg.trim());
-      if (!input || input[2].length > 500) return reply('Use !mensagem abertura Bom dia, pessoal! ou !mensagem fechamento Boa noite!');
+      if (!input || input[2].length > 500) return reply('Usa !mensagem abertura Bom dia, pessoal! ou !mensagem fechamento Boa noite!');
       const action = input[1].toLowerCase();
       const agenda = settings.agenda || {};
       update({ agenda: { ...agenda, [action]: { ...agenda[action], message: input[2].trim() } } });
-      return reply('Mensagem de ' + action + ' salva.');
+      return reply('Mensagem de ' + action + ' guardada.');
     },
   };
   const recent = new Map();
@@ -486,7 +485,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     ({ arg, jid, reply, settings }) => {
       const action = ({ '1': 'on', '0': 'off' })[arg.toLowerCase()] || arg.toLowerCase();
       if (action === 'status') return reply('!' + name + ': ' + (settings[name] ? 'on' : 'off') + '\n' + description);
-      if (!['on', 'off'].includes(action)) return reply('Use ' + prefix + name + ' on, off ou status.\n' + description);
+      if (!['on', 'off'].includes(action)) return reply('Usa ' + prefix + name + ' on, off ou status.\n' + description);
       config.save(jid, { ...settings, [name]: action === 'on' });
       return reply('!' + name + ' ' + action + '\n' + description);
     },
@@ -505,7 +504,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     if (name === 'ranklevel') {
       return [name, ({ jid, reply }) => {
         const top = economy.topUsers(jid, 'level', 10);
-        if (!top.length) return reply('Ainda não há interações registradas neste grupo.');
+        if (!top.length) return reply('Ainda não há interações registadas neste grupo.');
         return reply('🏆 *Ranking de Nível & Patentes*\n' + top.map((u, i) => `${i + 1}. ${u.name} — Nv.${u.level} (${u.patent}) · 🪙 ${u.coins}`).join('\n'));
       }];
     }
@@ -518,7 +517,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     if (name === 'moedas') {
       return [name, ({ jid, actor, reply }) => {
         const u = economy.ensureUser(jid, actor);
-        return reply(`🪙 *${u.name}* possui *${u.coins}* moedas (sequência diária: ${u.dailyStreak || 0}d).`);
+        return reply(`🪙 *${u.name}* tem *${u.coins}* moedas (sequência diária: ${u.dailyStreak || 0}d).`);
       }];
     }
     if (name === 'patente') {
@@ -535,7 +534,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     ({ target, actor, members, mention, reply }) => {
       const candidates = members.filter(id => id !== actor);
       const selected = target || (candidates.length ? pick(candidates) : '');
-      if (!selected) return reply('Marque alguém para a brincadeira.');
+      if (!selected) return reply('Marca alguém para a brincadeira.');
       const score = ['ship', 'compatibilidade', 'apaixonado', 'crush'].includes(name) ? randomInt(101) + '% · ' : '';
       return mention('❤️ ' + label + ' · ' + score + 'brincadeira\n', [actor, selected].filter(Boolean));
     },
@@ -547,10 +546,10 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     duelo: ({ actor, target, members, mention, reply }) => {
       const candidates = members.filter(id => id !== actor);
       const rival = target || (candidates.length ? pick(candidates) : '');
-      return actor && rival ? mention('⚔️ Vencedor do duelo: ', [pick([actor, rival])]) : reply('Marque um rival para o duelo.');
+      return actor && rival ? mention('⚔️ Vencedor do duelo: ', [pick([actor, rival])]) : reply('Marca um rival para o duelo.');
     },
     batalha: ({ members, mention, reply }) => members.length > 1
-      ? mention('🏆 Finalistas da batalha (em ordem de chegada):\n', shuffle(members).slice(0, 3), true)
+      ? mention('🏆 Finalistas da batalha (por ordem de chegada):\n', shuffle(members).slice(0, 3), true)
       : reply('Preciso de pelo menos dois participantes.'),
   };
   const handlers = {
@@ -565,20 +564,20 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       const estilo = arg.toLowerCase();
       const opcoes = Object.keys(estilosVoz).join(', ');
       if (!estilo) return reply('Voz da Zumy: ' + (settings.voiceStyle || 'anime') + '. Opções: ' + opcoes + '. Exemplo: !vozzumy doce');
-      if (!Object.hasOwn(estilosVoz, estilo)) return reply('Voz inválida. Use !vozzumy anime, !vozzumy doce, !vozzumy calma ou !vozzumy grave.');
+      if (!Object.hasOwn(estilosVoz, estilo)) return reply('Voz inválida. Usa !vozzumy anime, !vozzumy doce, !vozzumy calma ou !vozzumy grave.');
       update({ voiceStyle: estilo });
-      return reply('Voz da Zumy alterada para ' + estilo + '. Escreva “Zumy, tudo bem?” para testar.');
+      return reply('Voz da Zumy alterada para ' + estilo + '. Escreve “Zumy, tudo bem?” para testar.');
     },
     testarvoz: context => responderVoz.testar(context.voz),
     meuid: async ({ sock, senderIds, actor, reply }) => {
       if (!actor || !/^\d+(?::\d+)?@(lid|s\.whatsapp\.net|c\.us)$/.test(actor)) {
-        return reply('Envie !meuid no privado do ZUMY para conferir sua identidade.');
+        return reply('Envia !meuid no privado do ZUMY para conferir a tua identidade.');
       }
       try {
         await sock.sendMessage(actor, { text: identidadePrivada(senderIds) });
-        return reply('Enviei sua identidade no privado.');
+        return reply('Enviei a tua identidade no privado.');
       } catch {
-        return reply('Abra uma conversa privada com o ZUMY e envie !meuid para conferir sua identidade.');
+        return reply('Abre uma conversa privada com o ZUMY e envia !meuid para conferir a tua identidade.');
       }
     },
     ...groupSettings.commands,
@@ -590,10 +589,10 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     programar: agendaDiaria.programar,
     mensagem: agendaDiaria.mensagem,
     antifanta: ({ arg, settings, update, reply }) => {
-      if (!['0','1'].includes(arg)) return reply('Antifanta: ' + (settings.antifanta === false ? '0' : '1') + '. Use !antifanta 1 ou !antifanta 0.');
+      if (!['0','1'].includes(arg)) return reply('Antifanta: ' + (settings.antifanta === false ? '0' : '1') + '. Usa !antifanta 1 ou !antifanta 0.');
       update({ antifanta: arg === '1' });
       return reply(arg === '1'
-        ? 'Lembretes de inatividade permitidos. Ative !sync para registrar atividade.'
+        ? 'Lembretes de inatividade permitidos. Ativa !sync para registar atividade.'
         : 'Lembretes de inatividade desativados.');
     },
     reacoes: async ({ arg, settings, update, sock, jid, quotedKey, reply }) => {
@@ -605,10 +604,10 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
         return sock.sendMessage(jid, { react: { text: arg, key: quotedKey } });
       }
       return reply('Reações automáticas: ' + (settings.reactCommands ? '1' : '0') +
-        '. Use !reações 1 ou !reações 0. Para reagir, responda a uma mensagem com !reações 👍.');
+        '. Usa !reações 1 ou !reações 0. Para reagir, responde a uma mensagem com !reações 👍.');
     },
     ativar: async ({ arg, reply }) => {
-      if (arg && arg.toLowerCase() !== 'bot') return reply('Use !ativar bot.');
+      if (arg && arg.toLowerCase() !== 'bot') return reply('Usa !ativar bot.');
       if (typeof activate !== 'function') return reply('O servidor não disponibilizou a função de ativação.');
       activate();
       return reply('✅ ZUMY ativo. Os comandos disponíveis já podem ser usados.');
@@ -633,14 +632,14 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     if (arg.trim().toLowerCase() !== 'tudo confirmar') {
       if (!arg && limparAnterior) return limparAnterior(context);
       if (!arg && quotedKey) return sock.sendMessage(jid, { delete: quotedKey });
-      return reply('Responda a uma mensagem com !limpar ou use !limpar tudo confirmar para solicitar a exclusão das mensagens recentes que o ZUMY registrou.');
+      return reply('Responde a uma mensagem com !limpar ou usa !limpar tudo confirmar para pedir a eliminação das mensagens recentes que o ZUMY registou.');
     }
-    if (botAdmin !== true) return reply('O ZUMY precisa ser administrador do grupo para fazer a limpeza.');
+    if (botAdmin !== true) return reply('O ZUMY precisa de ser administrador do grupo para fazer a limpeza.');
     if (typeof bulkDelete !== 'function') return reply('O servidor ainda não fornece o histórico recente para limpeza.');
     const result = await bulkDelete(sock, jid, commandKey?.id);
-    if (result.busy) return reply('Já existe uma limpeza em andamento neste grupo.');
-    if (!result.sent && !result.failed) return reply('Não há mensagens recentes registradas para limpar neste grupo.');
-    return reply('🧹 Pedidos de exclusão enviados: ' + result.sent + ' · falharam: ' + result.failed + '. O WhatsApp aplica suas próprias regras de exclusão.');
+    if (result.busy) return reply('Já existe uma limpeza em curso neste grupo.');
+    if (!result.sent && !result.failed) return reply('Não há mensagens recentes registadas para limpar neste grupo.');
+    return reply('🧹 Pedidos de eliminação enviados: ' + result.sent + ' · falharam: ' + result.failed + '. O WhatsApp aplica as próprias regras de eliminação.');
   };
   for (const name of declared) {
     if (!Object.hasOwn(handlers, name)) throw new Error('Comando sem implementação: /' + name);
@@ -695,7 +694,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       }
       return true;
     }
-    if (settings.antigaviao && new Set(mentions).size > 3) await reply('🛡️ Evite marcar muita gente sem necessidade.');
+    if (settings.antigaviao && new Set(mentions).size > 3) await reply('🛡️ Evita marcar muita gente sem necessidade.');
     else if (settings.detectargado && /\b(te amo|meu amor|linda demais)\b/i.test(text)) {
       await reply('💘 Radar do romance: alguém está inspirado hoje!');
     }
@@ -861,14 +860,14 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     }
     if (usaPrefixo && !knownCommand) {
       const exemplos = {
-        configurar: '!configurar', play: '!play lista', fig: '!fig (responda a uma foto)',
-        ia: '!ia Diga olá ao grupo', totag: '!totag Atenção, pessoal!', ban: '!ban @participante',
+        configurar: '!configurar', play: '!play lista', fig: '!fig (responde a uma foto)',
+        ia: '!ia Diz olá ao grupo', totag: '!totag Atenção, pessoal!', ban: '!ban @participante',
         msgtemp: '!msgtemp 24h', castigo: '!castigo 24h @participante', rankativos: '!rankativos', perfil: '!perfil 2', vozzumy: '!vozzumy anime', reiniciar: '!reiniciar',
       };
       const candidato = Object.keys(exemplos).find(nome => command.length >= 2 && nome.startsWith(command));
       const nome = match?.[1]?.slice(0, 40);
       return reply('Comando inválido: ' + prefix + (nome || '') + '. Exemplo: ' +
-        (exemplos[candidato] || '!menu para ver os comandos. Experimente !play lista'));
+        (exemplos[candidato] || '!menu para ver os comandos. Experimenta !play lista'));
     }
     if (!knownCommand && !settings.autosticker) return;
     if (!isAdmin && knownCommand && (settings.blockedCommands?.includes(command) ||
@@ -879,7 +878,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       const now = Date.now();
       const key = jid + ':' + actor;
       const until = lastCommand.get(key) || 0;
-      if (until > now) return reply('Aguarde ' + Math.ceil((until - now) / 1000) + ' s antes de outro comando.');
+      if (until > now) return reply('Aguarda ' + Math.ceil((until - now) / 1000) + ' s antes de outro comando.');
       if (lastCommand.size >= 1000) {
         for (const [entry, expires] of lastCommand) if (expires <= now) lastCommand.delete(entry);
       }
@@ -896,7 +895,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     }
     if (adminCommands.has(command) && !isAdmin) return reply('Comando exclusivo dos administradores.');
     if (botAdmin === false && ['b', 'ban', 'kick', 'abrirgp', 'fechargp', 'grupo'].includes(command)) {
-      return reply('Torne o número conectado ao ZUMY administrador deste grupo para executar esse comando.');
+      return reply('Torna o número ligado ao ZUMY administrador deste grupo para executar esse comando.');
     }
     if (settings.zoeira === false && Object.hasOwn(jokeActions, command)) return reply('Zoeiras desativadas neste grupo.');
     const target = mentions[0] || ctx?.participant;
@@ -940,12 +939,12 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       } catch (error) {
         const status = error?.output?.statusCode ?? error?.data?.code;
         if (adminCommands.has(command) && Number(status) === 403) {
-          return reply('O WhatsApp negou o comando. Confira se o ZUMY está como admin neste grupo.');
+          return reply('O WhatsApp negou o comando. Confirma se o ZUMY está como admin neste grupo.');
         }
         throw error;
       }
     }
-    if (broadcasting) return reply('Já há um aviso sendo enviado.');
+    if (broadcasting) return reply('Já há um aviso a ser enviado.');
     broadcasting = true;
     try {
       return await handlers.broadcast(context);
