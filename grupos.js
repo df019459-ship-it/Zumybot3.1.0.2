@@ -180,7 +180,7 @@ const flags = {
 const ownerCommands = new Set(['ativar', 'reiniciar', 'bloquear', 'desbloquear', 'broadcast', 'grupos']);
 const adminCommands = new Set([
   'b', 'ban', 'kick', 'd', 'promover', 'rebaixar', 'grupo', 'abrirgp', 'fechargp',
-  'limpar', 'programar', 'mensagem', 'antifanta', 'reacoes', 'marcar', 'linkgp', 'add', 'configurar', 'vozzumy', ...Object.keys(flags), ...extraAdmin, ...communityAdmin,
+  'limpar', 'programar', 'mensagem', 'antifanta', 'reacoes', 'marcar', 'automarcar', 'linkgp', 'add', 'configurar', 'vozzumy', ...Object.keys(flags), ...extraAdmin, ...communityAdmin,
 ]);
 
 const basic = {
@@ -466,6 +466,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
   const recent = new Map();
   let broadcasting = false;
   const lastCommand = new Map();
+  const lastAutoMark = new Map();
   const games = createGames();
   const integrations = createIntegrations({ downloadMedia, logger, env });
   const playYoutube = criarPlay(env, fetch, prefix + 'play');
@@ -552,12 +553,35 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       ? mention('🏆 Finalistas da batalha (por ordem de chegada):\n', shuffle(members).slice(0, 3), true)
       : reply('Preciso de pelo menos dois participantes.'),
   };
+  const groupActionHandlers = groupActions();
   const handlers = {
     ...basic,
     regras: ({ meta, reply }) => reply(meta.desc || 'Este grupo não tem regras na descrição.'),
-    ...groupActions(), ...security, ...rank, ...relation, ...games, ...jokeActions, ...integrations,
+    ...groupActionHandlers, ...security, ...rank, ...relation, ...games, ...jokeActions, ...integrations,
     figaudio: mediaExtra.figaudio,
-    vervizu: mediaExtra.vervizu,
+    vervizu: async context => {
+      if (typeof mediaExtra.vervizu === 'function') {
+        try {
+          const out = await mediaExtra.vervizu(context);
+          if (out) return out;
+        } catch (error) {
+          logger.warn({ err: error?.message }, 'Falha no vervizu extra; tentando fallback');
+        }
+      }
+      const media = context.source?.imageMessage || context.source?.videoMessage;
+      if (!media || typeof downloadMedia !== 'function') {
+        return context.reply('Responde a uma foto ou vídeo de visualização única com !vervizu.');
+      }
+      try {
+        const buffer = await downloadMedia({ key: context.commandKey, message: context.source });
+        if (context.source?.imageMessage) {
+          return context.send({ image: buffer, caption: media.caption || '🔓 Visualização única revelada.' });
+        }
+        return context.send({ video: buffer, caption: media.caption || '🔓 Visualização única revelada.' });
+      } catch {
+        return context.reply('Não consegui revelar essa mídia (chave ausente ou expirada).');
+      }
+    },
     fig: context => groupSettings.autoSticker?.(context) ?? mediaExtra.figaudio(context),
     s: context => handlers.fig(context),
     sticker: context => handlers.fig(context),
@@ -585,6 +609,33 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     },
     ...groupSettings.commands,
     ...community.commands,
+    ...rank,
+    rankgay: generalRank('Top Gay', '🏳️‍🌈'),
+    ranklesbica: generalRank('Top Lésbica', '🩷'),
+    marcar: groupActionHandlers.marcar,
+    automarcar: ({ arg, settings, update, reply }) => {
+      const parts = arg.trim().split(/\s+/);
+      const mode = (parts[0] || '').toLowerCase();
+      if (!['on', 'off', '1', '0', 'status'].includes(mode)) {
+        return reply('Usa: !automarcar on [minutos] | !automarcar off | !automarcar status');
+      }
+      if (mode === 'status') {
+        return reply(
+          `Automarcar: ${settings.autoMark ? 'ON' : 'OFF'} · Intervalo: ${settings.autoMarkMinutes || 180} min`
+        );
+      }
+      const enabled = mode === 'on' || mode === '1';
+      const minutes = Number(parts[1]);
+      const nextMinutes = Number.isFinite(minutes) && minutes >= 30
+        ? Math.min(1440, minutes)
+        : (settings.autoMarkMinutes || 180);
+      update({ autoMark: enabled, autoMarkMinutes: nextMinutes });
+      return reply(
+        enabled
+          ? `✅ Marcação automática ativada a cada ${nextMinutes} min.`
+          : '⛔ Marcação automática desativada.'
+      );
+    },
     play: ({ arg, reply, send }) => playYoutube(arg,
       texto => reply(texto, { narrar: false }),
       midia => send(midia, { narrar: false, citar: false })),
@@ -774,13 +825,13 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
             const limpo = texto.replace(/https?:\/\/\S+/g, 'link na mensagem')
               .replace(/@\d+/g, 'participante').replace(/[^\p{L}\p{N}\p{P}\p{Z}\r\n]/gu, '').trim();
             const menuLongo = texto.includes('┎┅') || limpo.length > 420;
-            const tarefa = narrarUmaVez(menuLongo ? 'A resposta completa de ' + comandoFalado(command) + ' está na mensagem.' : limpo);
+            const tarefa = narrarUmaVoz(menuLongo ? 'A resposta completa de ' + comandoFalado(command) + ' está na mensagem.' : limpo);
             if (aguardarVoz) await tarefa;
-          } else if (message.audio) narrarUmaVez('Áudio enviado.');
-          else if (message.video) narrarUmaVez('Vídeo enviado.');
-          else if (message.sticker) narrarUmaVez('Figurinha enviada.');
-          else if (message.image) narrarUmaVez('Imagem enviada.');
-          else if (message.poll) narrarUmaVez('Enquete criada: ' + message.poll.name);
+          } else if (message.audio) narrarUmaVoz('Áudio enviado.');
+          else if (message.video) narrarUmaVoz('Vídeo enviado.');
+          else if (message.sticker) narrarUmaVoz('Figurinha enviada.');
+          else if (message.image) narrarUmaVoz('Imagem enviada.');
+          else if (message.poll) narrarUmaVoz('Enquete criada: ' + message.poll.name);
           if (aguardarVoz && tarefaVoz) await tarefaVoz;
         }
         return sent;
@@ -853,7 +904,12 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     }
     const members = participants.filter(member => member !== bot && member.id).map(member => member.id);
     if (!command && settings.atodos && isAdmin && /^@all(?:\s|$)/i.test(text)) {
-      return community.themeMark(jid, 'all', members, nextMarkHeader(meta?.subject || 'Todos', members.length) + (text.slice(4).trim() || 'Atenção, pessoal!'), send);
+      const header = nextMarkHeader(meta?.subject || 'Todos', members.length);
+      const body = text.slice(4).trim() || 'Atenção, pessoal!';
+      return send({
+        text: header + body + '\n' + members.map(id => '@' + normalizeJid(id).split('@')[0]).join(' '),
+        mentions: members,
+      });
     }
     if (chamadaVoz && settings.autorepro !== false) return responderVoz.conversar(voz);
     if (!command && !msg.key.fromMe && settings.autodownload && /^https:\/\/\S+$/i.test(text)) {
@@ -962,6 +1018,47 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
   const tickBackoff = new Map();
   let communityTickRunning = false;
 
+  async function runAutoMark(sock) {
+    const now = Date.now();
+    for (const jid of config.ids()) {
+      if (!groupJid(jid)) continue;
+      const state = tickBackoff.get(jid);
+      if (state && now < state.until) continue;
+      const settings = config.get(jid);
+      if (!settings.autoMark) continue;
+
+      const intervalMs = Math.max(30, Number(settings.autoMarkMinutes || 180)) * 60_000;
+      const prev = lastAutoMark.get(jid) || 0;
+      if (now - prev < intervalMs) continue;
+
+      try {
+        const meta = await sock.groupMetadata(jid);
+        const botIds = [sock.user?.id, sock.user?.lid, sock.user?.phoneNumber]
+          .filter(Boolean)
+          .map(normalizeJid);
+        const members = (meta.participants || [])
+          .map(p => p.id)
+          .filter(id => id && !botIds.includes(normalizeJid(id)));
+        if (!members.length) continue;
+
+        const header = nextMarkHeader(meta.subject || 'Grupo', members.length);
+        const body = settings.autoMarkText || 'Passando para manter o grupo ativo!';
+        const mentionsText = members.map(id => '@' + normalizeJid(id).split('@')[0]).join(' ');
+
+        await sock.sendMessage(jid, {
+          text: `${header}${body}\n${mentionsText}`,
+          mentions: members,
+        });
+        lastAutoMark.set(jid, now);
+      } catch (error) {
+        if (isForbiddenLike(error)) {
+          tickBackoff.set(jid, { fails: 3, until: now + 6 * 60 * 60 * 1000 });
+        }
+        logger.warn({ jid, err: error?.message }, 'Falha na marcação automática');
+      }
+    }
+  }
+
   handleGroup.onParticipantsUpdate = (sock, event) => {
     for (const id of event?.participants || []) {
       const normalized = normalizeJid(id);
@@ -982,6 +1079,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
         const state = tickBackoff.get(jid);
         return !state || now >= state.until;
       });
+      await runAutoMark(sock);
       return await baseCommunityTick(sock, activeJids.length ? activeJids : undefined, ...args);
     } catch (error) {
       if (isForbiddenLike(error)) {
