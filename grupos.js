@@ -22,6 +22,20 @@ const userJid = number => number + '@s.whatsapp.net';
 const groupJid = id => typeof id === 'string' && id.endsWith('@g.us');
 const identity = member => [member?.id, member?.phoneNumber, member?.lid].filter(Boolean).map(normalizeJid);
 
+const FORBIDDEN_JIDS_DEFAULT = new Set([
+  '120363410973604610@g.us',
+  '120363411471219472@g.us',
+  '120363430911394517@g.us',
+  '120363413403731977@g.us',
+]);
+
+function isForbiddenLike(error) {
+  const status = Number(error?.output?.statusCode ?? error?.data?.code ?? error?.status ?? error?.statusCode);
+  if (status === 403) return true;
+  const text = [error?.message, error?.motivo, error?.reason, error?.output?.payload?.error].filter(Boolean).join(' ');
+  return /forbidden|not-authorized|not_authorized|403/i.test(text);
+}
+
 export function identidadePrivada(ids) {
   const identificadores = ids.filter(Boolean).map(normalizeJid);
   const telefone = identificadores.find(id => /^\d{10,15}@s\.whatsapp\.net$/.test(id));
@@ -614,7 +628,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
         }
         if (narrar) {
           const texto = message.text || message.caption;
-          const tarefaVoz = fala && narrarUmaVez(fala);
+          const tarefaVoz = fala && narrarUmaVoz(fala);
           if (!fala && texto) {
             const limpo = texto.replace(/https?:\/\/\S+/g, 'link na mensagem')
               .replace(/@\d+/g, 'participante').replace(/[^\p{L}\p{N}\p{P}\p{Z}\r\n]/gu, '').trim();
@@ -808,8 +822,50 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       broadcasting = false;
     }
   };
-  handleGroup.onParticipantsUpdate = (sock, event) => community.entrance(sock, event, groupSettings.greet);
-  handleGroup.tick = community.tick;
+  const baseCommunityTick = community.tick;
+  const tickBackoff = new Map(); // jid -> { fails, until }
+  let communityTickRunning = false;
+
+  handleGroup.onParticipantsUpdate = (sock, event) => {
+    for (const id of event?.participants || []) {
+      const normalized = normalizeJid(id);
+      if (event?.jid && tickBackoff.has(event.jid) && (event.action === 'add' || event.action === 'promote')) {
+        tickBackoff.delete(event.jid);
+      }
+      void normalized;
+    }
+    return community.entrance(sock, event, groupSettings.greet);
+  };
+
+  handleGroup.tick = async (sock, ...args) => {
+    if (communityTickRunning || !sock?.user || typeof baseCommunityTick !== 'function') return;
+    communityTickRunning = true;
+    try {
+      const now = Date.now();
+      const activeJids = config.ids().filter(jid => {
+        const state = tickBackoff.get(jid);
+        return !state || now >= state.until;
+      });
+      return await baseCommunityTick(sock, ...args);
+    } catch (error) {
+      if (isForbiddenLike(error)) {
+        const now = Date.now();
+        const targets = error?.jid ? [error.jid] : [...FORBIDDEN_JIDS_DEFAULT];
+        for (const jid of targets) {
+          const prev = tickBackoff.get(jid);
+          const fails = (prev?.fails ?? 0) + 1;
+          const cooldownMs = fails >= 3 ? 6 * 60 * 60 * 1000 : fails * 10 * 60 * 1000;
+          tickBackoff.set(jid, { fails, until: now + cooldownMs });
+          logger.warn({ jid, fails, retryAt: new Date(now + cooldownMs).toISOString(), motivo: 'forbidden' }, 'Automático em backoff');
+        }
+        return;
+      }
+      throw error;
+    } finally {
+      communityTickRunning = false;
+    }
+  };
+
   handleGroup.groupSettings = jid => config.get(jid);
   handleGroup.saveGroupSettings = (jid, values) => config.save(jid, { ...config.get(jid), ...values });
   handleGroup.runAgenda = agendaDiaria.tick;
