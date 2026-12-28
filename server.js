@@ -91,10 +91,15 @@ function validateOwner(value) {
 
 let ownerSaved;
 try {
-  ownerSaved = validateOwner(JSON.parse(readFileSync(ownerPath, 'utf8')));
-  if (!ownerSaved) throw new Error('O cadastro do dono salvo no disco é inválido.');
+  const parsedOwner = JSON.parse(readFileSync(ownerPath, 'utf8'));
+  ownerSaved = validateOwner(parsedOwner);
+  if (!ownerSaved) {
+    logger.warn('O cadastro do dono salvo no disco é inválido; usando padrão.');
+  }
 } catch (error) {
-  if (error.code !== 'ENOENT') throw error;
+  if (error.code !== 'ENOENT') {
+    logger.warn({ err: error }, 'Falha ao ler zumy-dono.json; usando cadastro padrão.');
+  }
 }
 
 const authPointer = join(folder, 'zumy-auth-active');
