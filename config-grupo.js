@@ -626,11 +626,23 @@ export function createCommunity({ config, integrations, env, logger, responderVo
     return greet(sock, { ...event, participants: allowed });
   }
 
+  const tickBackoff = new Map();
+  const isForbiddenError = error => {
+    const status = Number(error?.output?.statusCode ?? error?.data?.code ?? error?.status ?? error?.statusCode);
+    if (status === 403 || status === 404) return true;
+    const msg = [error?.message, error?.motivo, error?.reason, error?.output?.payload?.error].filter(Boolean).join(' ');
+    return /forbidden|not-authorized|not_authorized|item-not-found|403/i.test(msg);
+  };
+
   async function tick(sock, at = Date.now()) {
     const h = horario(at, zone);
     for (const jid of config.ids()) {
       const settings = config.get(jid);
       if (!settings.communitySync) continue;
+
+      const blocked = tickBackoff.get(jid);
+      if (blocked && at < blocked.until) continue;
+
       try {
         const slots = settings.communitySlots || {};
         const activity = stats(jid);
@@ -674,7 +686,29 @@ export function createCommunity({ config, integrations, env, logger, responderVo
           for (const [id, entry] of departed) if (latest[id]?.last === entry.last) latest[id] = { ...entry, reminded: true };
           update({ activity: latest });
         }
-      } catch (error) { logger.warn({ code: error.code, name: error.name, status: error.output?.statusCode, jid, motivo: String(error.message || '').slice(0, 250) }, 'Falha nos automáticos do grupo'); }
+        tickBackoff.delete(jid);
+      } catch (error) {
+        if (isForbiddenError(error)) {
+          const prev = tickBackoff.get(jid);
+          const fails = (prev?.fails ?? 0) + 1;
+          const cooldownMs = fails >= 3 ? 6 * 60 * 60 * 1000 : fails * 10 * 60 * 1000;
+          tickBackoff.set(jid, { fails, until: at + cooldownMs });
+          if (fails >= 3) save(jid, { communitySync: false });
+          logger.warn(
+            {
+              jid,
+              fails,
+              cooldownMin: Math.round(cooldownMs / 60000),
+              disabledSync: fails >= 3,
+              status: error.output?.statusCode,
+              motivo: String(error.message || '').slice(0, 250),
+            },
+            'Automático do grupo em backoff por falta de permissão'
+          );
+          continue;
+        }
+        logger.warn({ code: error.code, name: error.name, status: error.output?.statusCode, jid, motivo: String(error.message || '').slice(0, 250) }, 'Falha nos automáticos do grupo');
+      }
     }
   }
 
