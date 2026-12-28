@@ -86,6 +86,8 @@ const flags = {
   antigaviao: 'Avisa quando um participante menciona mais de três pessoas na mesma mensagem.',
   detectargado: 'Responde a frases românticas com uma brincadeira.',
   zoeira: 'Permite os comandos de zoeira no grupo.',
+  antiporno: 'Bloqueia e remove conteúdos pornográficos automaticamente no grupo.',
+  zepv: 'Ativa ou desativa o modo/proteção ZEPV neste grupo.',
 };
 
 const ownerCommands = new Set(['ativar', 'reiniciar', 'bloquear', 'desbloquear', 'broadcast', 'grupos']);
@@ -586,9 +588,10 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       .replace(/^previs[aã]o do tempo(?=\s|$)/i, 'previsaodotempo')
       .replace(/^data e hora(?=\s|$)/i, 'dataehora')
       .replace(/^rank (gay|lesbica|mentiroso)(?=\s|$)/i, 'rank$1')
+      .replace(/^attp\s*([234])(?=\s|$)/i, 'attp$1')
       .replace(/^(atividades|inativos)[✅❌]/i, '$1')
       .replace(/^(ban|banfake|tirardalista|tirardalistar|listanegra|listanegram|liberarcastigo|tliberarcastogo)(?=@)/i, '$1 ')
-      .replace(/^(autorepro|aurorepro|autorepo|antiporno)([01])(?=\s|$)/i, '$1 $2');
+      .replace(/^(autorepro|aurorepro|autorepo|antiporno|zepv)([01])(?=\s|$)/i, '$1 $2');
     const match = /^([^\s]+)(?:\s+([\s\S]*))?$/u.exec(request);
     const usaPrefixo = text.startsWith(prefix);
     const chamadaVoz = !usaPrefixo && !zoom && chamouZumy(text);
@@ -804,7 +807,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     if (command !== 'broadcast') {
       try {
         const result = await handlers[command](context);
-        narrarUmaVez('Comando ' + comandoFalado(command) + ' concluído.');
+        narrarUmaVoz('Comando ' + comandoFalado(command) + ' concluído.');
         return result;
       } catch (error) {
         const status = error?.output?.statusCode ?? error?.data?.code;
@@ -846,7 +849,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
         const state = tickBackoff.get(jid);
         return !state || now >= state.until;
       });
-      return await baseCommunityTick(sock, ...args);
+      return await baseCommunityTick(sock, activeJids.length ? activeJids : undefined, ...args);
     } catch (error) {
       if (isForbiddenLike(error)) {
         const now = Date.now();
