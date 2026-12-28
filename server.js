@@ -22,13 +22,20 @@ const folder = process.env.SESSION_DIR || './session';
 mkdirSync(folder, { recursive: true });
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
+const baileysLogger = logger.child({ module: 'baileys' });
+baileysLogger.level = process.env.BAILEYS_LOG_LEVEL || 'silent';
 
 let shuttingDown = false;
 let lastRetryNoiseAt = 0;
 
+function extractErrorCandidate(reason) {
+  return reason?.err || reason?.cause || reason;
+}
+
 function isRetrySessionNoise(reason) {
-  const stack = String(reason?.stack || '');
-  const code = Number(reason?.data ?? reason?.output?.statusCode);
+  const err = extractErrorCandidate(reason);
+  const stack = String(err?.stack || reason?.stack || '');
+  const code = Number(err?.data ?? err?.output?.statusCode ?? reason?.data ?? reason?.output?.statusCode);
   return code === 400 && (stack.includes('sendRetryRequest') || stack.includes('assertSessions'));
 }
 
@@ -705,7 +712,7 @@ async function connect() {
   const current = makeWASocket({
     ...(version ? { version } : {}),
     auth: state,
-    logger: logger.child({ module: 'baileys' }),
+    logger: baileysLogger,
     printQRInTerminal: false,
     markOnlineOnConnect: false,
     syncFullHistory: false,
