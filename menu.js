@@ -51,7 +51,6 @@ export const sections = [
 
   ['ATALHOS ZOOM', '🐉',
     'zoom abre o grupo|zoom fecha o grupo|zoom remova esse|zoom marca todo mundo|zoom baixe música NOME|zoom forme um casal|zoom que horas são|zoom quantos membros tem aqui|zoom enquete: X ou Y'],
-
 ].map(([title, icon, commands]) => ({
   title,
   icon,
@@ -89,7 +88,7 @@ function panel(title, lines) {
 }
 
 const switches = new Set(
-  sections[11].commands.concat([
+  (sections[11]?.commands || []).concat([
     'antilinkgp',
     'antilinkhard',
     'antiflod',
@@ -150,12 +149,7 @@ function category(section) {
         return '“' + command + '”';
       }
 
-      return prefix + command +
-        (
-          switches.has(command)
-            ? ' (1/0)'
-            : usage[command] || ''
-        );
+      return prefix + command + (switches.has(command) ? ' (1/0)' : usage[command] || '');
     })
   );
 }
@@ -176,30 +170,20 @@ export function menu(
   const header = panel('ℹ️ INFORMAÇÃO', [
     '⚙️ *Prefixo*: 「 ' + prefix + ' 」',
     '🤖 *Bot*: ' + (nickname || botName),
-
-    ...(cleanUser
-      ? ['👤 *Usuário*: ' + cleanUser]
-      : []),
-
+    ...(cleanUser ? ['👤 *Usuário*: ' + cleanUser] : []),
     '📄 *Versão*: 3.2',
     '👑 *Dono*: ' + ownerLabel,
   ]);
 
-  if (selection.toLowerCase() === 'completo') {
-    return [
-      header,
-      ...sections.map(category),
-    ].join('\n▹▫◃\n');
+  if (String(selection).toLowerCase() === 'completo') {
+    return [header, ...sections.map(category)].join('\n▹▫◃\n');
   }
 
   if (selection) {
-    const section = /^\d+$/.test(selection)
-      ? sections[Number(selection) - 1]
-      : sections[
-        categoryCommands.indexOf(
-          normalizeCommand(selection)
-        )
-      ];
+    const idx = /^\d+$/.test(selection)
+      ? Number(selection) - 1
+      : categoryCommands.indexOf(normalizeCommand(selection));
+    const section = idx >= 0 ? sections[idx] : undefined;
 
     return section
       ? category(section) + '\n\nVoltar: !menu'
@@ -208,20 +192,17 @@ export function menu(
 
   const index = sections.map(
     ({ title, icon }, i) =>
-      icon + ' ' + prefix +
-      categoryCommands[i] + ' · ' + title
+      icon + ' ' + prefix + (categoryCommands[i] || 'menu') + ' · ' + title
   );
 
-  return header +
-    '\n▹▫◃\n' +
-    panel('CATEGORIAS', [
-      ...index,
-      'Lista completa: !menu completo',
-    ]);
+  return header + '\n▹▫◃\n' + panel('CATEGORIAS', [
+    ...index,
+    'Lista completa: !menu completo',
+  ]);
 }
 
 export const normalizeCommand = value =>
-  value
+  String(value || '')
     .toLowerCase()
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
