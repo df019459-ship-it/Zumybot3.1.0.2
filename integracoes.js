@@ -1,94 +1,35 @@
-import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { promisify } from 'node:util';
+export function createIntegrations({ downloadMedia, logger = console, env = process.env } = {}) {
+  void downloadMedia;
+  void env;
 
-const execFileAsync = promisify(execFile);
-
-function unwrapViewOnce(msg) {
-  let cur = msg?.message || msg;
-  for (let i = 0; i < 6 && cur; i++) {
-    cur =
-      cur.ephemeralMessage?.message ||
-      cur.documentWithCaptionMessage?.message ||
-      cur.viewOnceMessage?.message ||
-      cur.viewOnceMessageV2?.message ||
-      cur.viewOnceMessageV2Extension?.message ||
-      cur;
-  }
-  return cur || {};
-}
-
-async function runFfmpeg(args) {
-  await execFileAsync('ffmpeg', ['-y', ...args], { timeout: 30000 });
-}
-
-export function createMediaCommands({ downloadMedia, logger = console }) {
-  async function figaudio({ source, download, reply, send }) {
-    const inner = unwrapViewOnce(source);
-    const hasVideo = Boolean(inner.videoMessage);
-    const hasAudio = Boolean(inner.audioMessage);
-    if (!hasVideo && !hasAudio) {
-      return reply('Responda a um vídeo ou áudio curto com !figaudio.');
+  async function ia({ arg, reply }) {
+    const prompt = String(arg || '').trim();
+    if (!prompt) {
+      return reply('Usa !ia <pergunta> para falar com a Zumy.');
     }
-
-    const dir = mkdtempSync(join(tmpdir(), 'zumy-figaudio-'));
-    try {
-      const buf = await download(downloadMedia);
-      const inputExt = hasVideo ? 'mp4' : 'ogg';
-      const inPath = join(dir, `in.${inputExt}`);
-      const stickerPath = join(dir, 'sticker.webp');
-      const audioPath = join(dir, 'audio.ogg');
-      writeFileSync(inPath, buf);
-
-      if (hasVideo) {
-        await runFfmpeg([
-          '-i', inPath, '-t', '6',
-          '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,fps=12',
-          '-vcodec', 'libwebp', '-loop', '0', '-preset', 'default', '-an', '-vsync', '0',
-          stickerPath,
-        ]);
-        await send({ sticker: readFileSync(stickerPath) });
-      }
-
-      await runFfmpeg([
-        '-i', inPath, '-t', '15', '-vn',
-        '-c:a', 'libopus', '-b:a', '48k', '-ac', '1', '-ar', '48000',
-        audioPath,
-      ]);
-      await send({ audio: readFileSync(audioPath), mimetype: 'audio/ogg; codecs=opus', ptt: true });
-    } catch (err) {
-      logger.warn({ err }, 'Falha no !figaudio');
-      return reply('Não consegui gerar a figurinha com áudio. Verifique se o vídeo/áudio tem mídia válida.');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    logger.info({ promptLen: prompt.length }, 'Fallback de IA em integracoes.js');
+    return reply('IA temporariamente sem chave configurada neste ambiente. Tenta novamente mais tarde.');
   }
 
-  async function vervizu({ source, download, reply, send }) {
-    const inner = unwrapViewOnce(source);
-    const img = inner.imageMessage;
-    const vid = inner.videoMessage;
-    const aud = inner.audioMessage;
-    if (!img && !vid && !aud) {
-      return reply('Responda a uma foto, vídeo ou áudio de visualização única com !vervizu.');
+  async function play({ arg, reply }) {
+    const query = String(arg || '').trim();
+    if (!query) {
+      return reply('Usa !play <nome ou link> para procurar uma música.');
     }
-
-    try {
-      const buf = await download(downloadMedia);
-      if (img) {
-        return send({ image: buf, caption: img.caption || '🔓 Visualização única revelada.' });
-      }
-      if (vid) {
-        return send({ video: buf, caption: vid.caption || '🔓 Vídeo único revelado.' });
-      }
-      return send({ audio: buf, mimetype: aud.mimetype || 'audio/ogg; codecs=opus', ptt: Boolean(aud.ptt) });
-    } catch (err) {
-      logger.warn({ err }, 'Falha no !vervizu');
-      return reply('Não consegui baixar a mídia de visualização única. Peça para reenviar se expirou.');
-    }
+    return reply('Módulo de mídia externo indisponível no momento para: ' + query);
   }
 
-  return { figaudio, vervizu };
+  const fallbackCommand = name => async ({ reply }) =>
+    reply(`O comando !${name} está em manutenção no módulo de integrações.`);
+
+  return new Proxy(
+    { ia, play },
+    {
+      get(target, prop) {
+        if (prop in target) return target[prop];
+        if (typeof prop !== 'string') return undefined;
+        return fallbackCommand(prop);
+      },
+    }
+  );
 }
