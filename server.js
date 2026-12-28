@@ -886,18 +886,28 @@ async function connect() {
 
 let communityRunning = false;
 let communityBackoffUntil = 0;
+let communityFailStreak = 0;
 const communityTimer = setInterval(async () => {
-  if (communityRunning || paused || status !== 'conectado' || !sock) return;
+  if (communityRunning || paused || status !== 'conectado' || !sock?.user) return;
   if (Date.now() < communityBackoffUntil) return;
   communityRunning = true;
   try {
     await handleGroup.tick(sock);
     communityBackoffUntil = 0;
+    communityFailStreak = 0;
   } catch (error) {
-    communityBackoffUntil = Date.now() + 5 * 60_000;
+    communityFailStreak = Math.min(communityFailStreak + 1, 4);
+    const cooldownMs = Math.min(60 * 60_000, 5 * 60_000 * 2 ** (communityFailStreak - 1));
+    communityBackoffUntil = Date.now() + cooldownMs;
     logger.warn(
-      { name: error.name, code: error.code, motivo: String(error.message || '').slice(0, 250) },
-      'Falha ao rodar os automáticos; pausa temporária de 5 min'
+      {
+        name: error.name,
+        code: error.code,
+        streak: communityFailStreak,
+        cooldownMin: Math.round(cooldownMs / 60_000),
+        motivo: String(error.message || '').slice(0, 250),
+      },
+      'Falha ao rodar os automáticos; pausa temporária progressiva'
     );
   } finally {
     communityRunning = false;
@@ -907,7 +917,7 @@ communityTimer.unref();
 
 let agendaRunning = false;
 const agendaTimer = setInterval(async () => {
-  if (agendaRunning || paused || status !== 'conectado' || !sock) return;
+  if (agendaRunning || paused || status !== 'conectado' || !sock?.user) return;
   agendaRunning = true;
   try {
     await handleGroup.runAgenda(sock);
