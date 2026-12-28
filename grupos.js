@@ -558,6 +558,9 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     ...groupActions(), ...security, ...rank, ...relation, ...games, ...jokeActions, ...integrations,
     figaudio: mediaExtra.figaudio,
     vervizu: mediaExtra.vervizu,
+    fig: context => groupSettings.autoSticker?.(context) ?? mediaExtra.figaudio(context),
+    s: context => handlers.fig(context),
+    sticker: context => handlers.fig(context),
     ...ownerActions(restart),
     configurar: ({ reply, settings, ownerLabel }) => reply(menu('configuracao', { nickname: settings.nickname, ownerLabel })),
     vozzumy: ({ arg, settings, update, reply }) => {
@@ -642,7 +645,10 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     return reply('🧹 Pedidos de eliminação enviados: ' + result.sent + ' · falharam: ' + result.failed + '. O WhatsApp aplica as próprias regras de eliminação.');
   };
   for (const name of declared) {
-    if (!Object.hasOwn(handlers, name)) throw new Error('Comando sem implementação: /' + name);
+    if (!Object.hasOwn(handlers, name)) {
+      logger.warn({ command: name }, 'Comando declarado sem implementação; usando fallback');
+      handlers[name] = async ({ reply }) => reply(`O comando !${name} está em manutenção.`);
+    }
   }
 
   async function moderate({ sock, msg, jid, actor, text, content, settings, isAdmin, botAdmin, mentions, reply, update }) {
