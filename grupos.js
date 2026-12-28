@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { botName, categoryCommands, menu, normalizeCommand, ownerName, ownerNumber, prefix, sections } from './menu.js';
+import { botName, categoryCommands, menu, normalizeCommand, ownerName, ownerNumber, prefix, sections } from './menu-extendido.js';
 import { createGames } from './jogos.js';
 import { criarPlay } from './play.js';
 import { createIntegrations } from './integracoes.js';
@@ -114,6 +114,7 @@ const adminCommands = new Set([
 
 const basic = {
   menu: ({ arg, menuInfo, reply }) => reply(menu(arg, menuInfo)),
+  menu560: ({ menuInfo, reply }) => reply(menu('completo', menuInfo)),
   ajuda: ({ reply }) => reply('Usa !menu para ver os atalhos. Exemplos: !jogos, !musicas e !administracao.\n!menu completo lista tudo.\nResponde a uma mensagem ou marca alguém quando o comando pedir.'),
   dono: ({ reply, ownerLabel }) => reply('👑 Responsável pelo ZUMY: ' + ownerLabel + '\nPara ver os administradores deste grupo, usa !admins.'),
   ping: ({ reply }) => reply('🏓 Pong! ZUMY online.'),
