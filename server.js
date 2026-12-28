@@ -141,6 +141,21 @@ if (discloudPairingInput && !discloudPairingEnabled) {
   logger.warn('DISCLOUD_PAIR_NUMBER inválido. Informe 55 + DDD + número da conta do WhatsApp.');
 }
 
+function unwrapMediaMessage(msg) {
+  let inner = msg?.message;
+  while (inner) {
+    const next =
+      inner.ephemeralMessage?.message ||
+      inner.documentWithCaptionMessage?.message ||
+      inner.viewOnceMessage?.message ||
+      inner.viewOnceMessageV2?.message ||
+      inner.viewOnceMessageV2Extension?.message;
+    if (!next) break;
+    inner = next;
+  }
+  return inner ? { ...msg, message: inner } : msg;
+}
+
 const limpeza = new Map();
 const limpando = new Set();
 const janelaLimpeza = 24 * 60 * 60_000;
@@ -202,11 +217,11 @@ const handleGroup = createGroupHandler({
   logger,
   env: process.env,
   getOwner: () => ownerSaved,
-  downloadMedia: msg => downloadMediaMessage(msg, 'buffer', {}),
+  downloadMedia: msg => downloadMediaMessage(unwrapMediaMessage(msg), 'buffer', {}),
   restart: () => {
     if (shuttingDown) return;
     shuttingDown = true;
-    process.exit(1);
+    setTimeout(() => process.exit(1), 250).unref();
   },
   activate: () => {
     paused = false;
