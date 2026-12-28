@@ -7,7 +7,7 @@ export BOT_TIMEZONE="${BOT_TIMEZONE:-America/Maceio}"
 
 echo "[ZUMY] Iniciando versão 3.2.0"
 
-if [ ! -x "$PWD/.bin/yt-dlp" ] && ! command -v yt-dlp >/dev/null 2>&1; then
+if [ ! -x "$PWD/.bin/yt-dlp" ] && ! command -v yt-dlp >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
   case "$(uname -m)" in
     x86_64) arquivo=yt-dlp_linux ;;
     aarch64|arm64) arquivo=yt-dlp_linux_aarch64 ;;
@@ -16,9 +16,9 @@ if [ ! -x "$PWD/.bin/yt-dlp" ] && ! command -v yt-dlp >/dev/null 2>&1; then
 
   if [ -n "$arquivo" ] &&
     mkdir -p .bin &&
-    curl -fsSL --retry 2 \
-      --connect-timeout 10 \
-      --max-time 60 \
+    curl -fsSL --retry 1 \
+      --connect-timeout 6 \
+      --max-time 25 \
       "https://github.com/yt-dlp/yt-dlp/releases/latest/download/$arquivo" \
       -o .bin/yt-dlp.tmp &&
     chmod +x .bin/yt-dlp.tmp; then
@@ -39,8 +39,10 @@ node --version
 command -v ffmpeg >/dev/null 2>&1 && ffmpeg -version | head -n 1 || echo "[ZUMY] FFmpeg indisponível" >&2
 command -v ffprobe >/dev/null 2>&1 && ffprobe -version | head -n 1 || echo "[ZUMY] FFprobe indisponível" >&2
 
-ENTRY="index.js"
-[ -f "server.js" ] && ENTRY="server.js"
+ENTRY="${ZUMY_ENTRY:-server.js}"
+if [ ! -f "$ENTRY" ]; then
+  [ -f "index.js" ] && ENTRY="index.js" || ENTRY="server.js"
+fi
 
 echo "[ZUMY] Conectando ao WhatsApp ($ENTRY)"
 exec node "$ENTRY"
