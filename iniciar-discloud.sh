@@ -6,8 +6,7 @@ export PATH="$PWD/.bin:$PATH"
 
 echo "[ZUMY] Iniciando versão 3.2.0"
 
-if ! yt-dlp --version >/dev/null 2>&1; then
-
+if [ ! -x "$PWD/.bin/yt-dlp" ] && ! command -v yt-dlp >/dev/null 2>&1; then
   case "$(uname -m)" in
     x86_64) arquivo=yt-dlp_linux ;;
     aarch64|arm64) arquivo=yt-dlp_linux_aarch64 ;;
@@ -16,16 +15,14 @@ if ! yt-dlp --version >/dev/null 2>&1; then
 
   if [ -n "$arquivo" ] &&
     mkdir -p .bin &&
-    curl -fL --retry 3 \
+    curl -fsSL --retry 2 \
       --connect-timeout 10 \
-      --max-time 90 \
+      --max-time 60 \
       "https://github.com/yt-dlp/yt-dlp/releases/latest/download/$arquivo" \
       -o .bin/yt-dlp.tmp &&
     chmod +x .bin/yt-dlp.tmp; then
-
     mv -f .bin/yt-dlp.tmp .bin/yt-dlp
   fi
-
   rm -f .bin/yt-dlp.tmp
 fi
 
@@ -36,27 +33,13 @@ else
 fi
 
 echo "[ZUMY] Verificando dependências"
-
 node --version
+"$YTDLP_PATH" --version 2>/dev/null || echo "[ZUMY] yt-dlp indisponível" >&2
+command -v ffmpeg >/dev/null 2>&1 && ffmpeg -version | head -n 1 || echo "[ZUMY] FFmpeg indisponível" >&2
+command -v ffprobe >/dev/null 2>&1 && ffprobe -version | head -n 1 || echo "[ZUMY] FFprobe indisponível" >&2
 
-if versao=$("$YTDLP_PATH" --version); then
-  echo "[ZUMY] yt-dlp: $versao"
-else
-  echo "[ZUMY] yt-dlp indisponível" >&2
-fi
+ENTRY="index.js"
+[ -f "server.js" ] && ENTRY="server.js"
 
-if command -v ffmpeg >/dev/null 2>&1; then
-  ffmpeg -version | head -n 1
-else
-  echo "[ZUMY] FFmpeg indisponível" >&2
-fi
-
-if command -v ffprobe >/dev/null 2>&1; then
-  ffprobe -version | head -n 1
-else
-  echo "[ZUMY] FFprobe indisponível" >&2
-fi
-
-echo "[ZUMY] Conectando ao WhatsApp"
-
-exec node server.js
+echo "[ZUMY] Conectando ao WhatsApp ($ENTRY)"
+exec node "$ENTRY"
