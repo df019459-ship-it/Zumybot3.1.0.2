@@ -2,6 +2,7 @@
   "name": "zumy-bot",
   "version": "3.2.0",
   "type": "module",
+  "main": "index.js",
   "scripts": {
     "start": "sh iniciar-discloud.sh",
     "check:play": "yt-dlp --version && node --version && ffmpeg -version && ffprobe -version"
