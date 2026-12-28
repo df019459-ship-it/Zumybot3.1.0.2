@@ -16,12 +16,36 @@ const ffmpeg = promisify(execFile);
 const maxMediaBytes = 8 * 1024 * 1024;
 const maxAudioBytes = 12 * 1024 * 1024;
 
+const ATTP_STYLES = {
+  attp: {
+    color: '151827',
+    colors: ['f6d365', '84fab0', '99ccff', 'ff92ae'],
+    decoration: '',
+  },
+  attp2: {
+    color: '0b132b',
+    colors: ['00f5d4', '00bbf9', '9b5de5', 'f15bb5'],
+    decoration: 'drawbox=x=12:y=12:w=488:h=488:color=0x00f5d4@0.65:t=5',
+  },
+  attp3: {
+    color: '2b193d',
+    colors: ['ffbe0b', 'fb5607', 'ff006e', '8338ec'],
+    decoration: 'drawbox=x=12:y=12:w=488:h=488:color=0xff006e@0.65:t=5',
+  },
+  attp4: {
+    color: '102a27',
+    colors: ['a8ff78', '78ffd6', 'fceabb', 'f8b500'],
+    decoration: 'drawbox=x=12:y=12:w=488:h=488:color=0x78ffd6@0.65:t=5',
+  },
+};
+
 async function convert({
   data,
   text,
   animated = false,
   toImage = false,
   color = '151827',
+  colors = ['f6d365', '84fab0', '99ccff', 'ff92ae'],
   decoration = '',
 }) {
   const folder = await mkdtemp(join(tmpdir(), 'zumy-'));
@@ -54,13 +78,6 @@ async function convert({
         'drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:' +
         'textfile=input:expansion=none:fontsize=41:' +
         'line_spacing=8:x=(w-tw)/2:y=(h-th)/2:fontcolor=';
-
-      const colors = [
-        'f6d365',
-        '84fab0',
-        '99ccff',
-        'ff92ae',
-      ];
 
       const filter = animated
         ? colors.map((item, index) =>
@@ -132,6 +149,46 @@ async function convert({
       recursive: true,
       force: true,
     });
+  }
+}
+
+async function audioToSticker(audioData) {
+  const folder = await mkdtemp(join(tmpdir(), 'zumy-figaudio-'));
+
+  try {
+    const input = join(folder, 'audio.bin');
+    const output = join(folder, 'out.webp');
+
+    await writeFile(input, audioData);
+
+    await ffmpeg(
+      'ffmpeg',
+      [
+        '-nostdin',
+        '-hide_banner',
+        '-loglevel', 'error',
+        '-threads', '1',
+        '-i', input,
+        '-t', '5',
+        '-filter_complex',
+        '[0:a]showwaves=s=512x512:mode=cline:colors=0x00f5d4|0xff92ae:rate=10,format=rgba[v]',
+        '-map', '[v]',
+        '-c:v', 'libwebp_anim',
+        '-quality', '60',
+        '-loop', '0',
+        '-an',
+        output,
+      ],
+      { cwd: folder, timeout: 20000 }
+    );
+
+    const buffer = await readFile(output);
+    if (!buffer.length) {
+      throw new Error('FFmpeg não gerou figurinha de áudio.');
+    }
+    return buffer;
+  } finally {
+    await rm(folder, { recursive: true, force: true });
   }
 }
 
@@ -658,11 +715,12 @@ export function createIntegrations({
       send,
     } = context;
 
-    const toImage = command === 'toimg';
+    const effectiveCommand = command === 'figurinhas' ? 'fig' : command;
+    const toImage = effectiveCommand === 'toimg';
 
     const fromText =
-      command === 'ttp' ||
-      command === 'attp';
+      effectiveCommand === 'ttp' ||
+      Object.hasOwn(ATTP_STYLES, effectiveCommand);
 
     const mediaType =
       source?.stickerMessage ||
@@ -674,7 +732,7 @@ export function createIntegrations({
       (!arg || [...arg].length > 60)
     ) {
       return reply(
-        'Use ' + prefix + command +
+        'Use ' + prefix + effectiveCommand +
         ' com até 60 caracteres.'
       );
     }
@@ -726,13 +784,18 @@ export function createIntegrations({
         ).join('\n')
         : undefined;
 
+      const style = ATTP_STYLES[effectiveCommand] || ATTP_STYLES.attp;
+
       const buffer = await convert({
         data,
         text,
         toImage,
         animated:
-          command === 'attp' ||
+          Object.hasOwn(ATTP_STYLES, effectiveCommand) ||
           (!toImage && !!source?.videoMessage),
+        color: style.color,
+        colors: style.colors,
+        decoration: style.decoration,
       });
 
       if (
@@ -754,7 +817,7 @@ export function createIntegrations({
       );
     } catch (error) {
       logger.warn(
-        { err: error.message, command },
+        { err: error.message, command: effectiveCommand },
         'Falha ao converter mídia'
       );
 
@@ -762,6 +825,65 @@ export function createIntegrations({
         'Não consegui converter essa mídia. Tente outra imagem, vídeo ou figurinha.'
       );
     }
+  }
+
+  async function figAudio({ source, download, reply, send }) {
+    const audioMsg = source?.audioMessage;
+    if (!audioMsg) {
+      return reply('Responda a um áudio ou mensagem de voz com !figaudio.');
+    }
+    if (Number(audioMsg.fileLength) > maxAudioBytes) {
+      return reply('O áudio pode ter até 12 MB.');
+    }
+    try {
+      const data = await download(downloadMedia);
+      if (!data?.length || data.length > maxAudioBytes) {
+        return reply('O áudio pode ter até 12 MB.');
+      }
+      const sticker = await audioToSticker(data);
+      if (sticker.length > 500 * 1024) {
+        return reply('A figurinha de áudio ficou grande demais. Tente um áudio mais curto.');
+      }
+      return send({ sticker });
+    } catch (error) {
+      logger.warn({ err: error.message }, 'Falha em !figaudio');
+      return reply('Não consegui converter esse áudio em figurinha.');
+    }
+  }
+
+  async function verVizu({ source, download, reply, send }) {
+    const viewOnceImage = source?.imageMessage?.viewOnce ? source.imageMessage : null;
+    const viewOnceVideo = source?.videoMessage?.viewOnce ? source.videoMessage : null;
+    if (!viewOnceImage && !viewOnceVideo) {
+      return reply('Responda a uma mídia de visualização única com !vervizu.');
+    }
+    try {
+      const data = await download(downloadMedia);
+      if (!data?.length || data.length > maxMediaBytes) {
+        return reply('Não consegui recuperar essa mídia de visualização única.');
+      }
+      if (viewOnceVideo) {
+        return send({ video: data, mimetype: viewOnceVideo.mimetype || 'video/mp4', caption: '👁️ Visualização única revelada.' });
+      }
+      return send({ image: data, mimetype: viewOnceImage.mimetype || 'image/jpeg', caption: '👁️ Visualização única revelada.' });
+    } catch (error) {
+      logger.warn({ err: error.message }, 'Falha em !vervizu');
+      return reply('Não consegui revelar essa mídia de visualização única.');
+    }
+  }
+
+  async function natistStatus({ reply }) {
+    const memMb = Math.round(process.memoryUsage().rss / 1024 / 1024);
+    const iaOk = Boolean(env.GEMINI_API_KEY?.trim());
+    const jamendoOk = Boolean(env.JAMENDO_CLIENT_ID?.trim());
+    const archiveOk = Boolean(env.MUSIC_AUDIO_ORIGIN?.trim());
+    return reply([
+      '📊 *Natist Status · ZUMY*',
+      `• Memória RSS: ${memMb} MB`,
+      `• IA (Gemini): ${iaOk ? 'configurada' : 'pendente'}`,
+      `• Catálogo Jamendo: ${jamendoOk ? 'ativo' : 'sem chave'}`,
+      `• Áudio externo: ${archiveOk ? 'configurado' : 'padrão'}`,
+    ].join('\n'));
   }
 
   async function playByName({
@@ -1752,14 +1874,22 @@ export function createIntegrations({
 
     ...[
       'fig',
+      'figurinhas',
       'sticker',
       'toimg',
       'ttp',
       'attp',
+      'attp2',
+      'attp3',
+      'attp4',
     ].map(command => [
       command,
       context => media(context, command),
     ]),
+
+    ['figaudio', figAudio],
+    ['vervizu', verVizu],
+    ['natiststatus', natistStatus],
 
     ['play', playAudio],
     ['p', playAudio],
