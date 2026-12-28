@@ -25,6 +25,7 @@
     }
     h1 { margin: 0; font-size: clamp(2.6rem, 12vw, 4.3rem); line-height: 1; }
     p { color: #d2deea; margin: 14px 0 26px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; }
     a {
       display: inline-block;
       padding: 11px 16px;
@@ -34,6 +35,11 @@
       font-weight: 650;
       text-decoration: none;
     }
+    a.secondary {
+      background: transparent;
+      color: #f2f7fa;
+      border: 1px solid #5d7694;
+    }
     a:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
   </style>
 </head>
@@ -41,8 +47,10 @@
   <main>
     <h1>ZUMY</h1>
     <p>Dono: T.K PLAY TV</p>
-    <a href="/health">Ver status da Zumy</a>
-    <a href="/parear">Abrir painel de pareamento</a>
+    <div class="actions">
+      <a href="/health">Ver status da Zumy</a>
+      <a class="secondary" href="/parear">Abrir painel de pareamento</a>
+    </div>
   </main>
 </body>
 </html>
