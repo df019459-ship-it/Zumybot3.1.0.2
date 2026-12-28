@@ -21,6 +21,7 @@ const normalizeJid = id => String(id || '').replace(/:\d+(?=@)/, '').replace(/@c
 const userJid = number => number + '@s.whatsapp.net';
 const groupJid = id => typeof id === 'string' && id.endsWith('@g.us');
 const identity = member => [member?.id, member?.phoneNumber, member?.lid].filter(Boolean).map(normalizeJid);
+
 export function identidadePrivada(ids) {
   const identificadores = ids.filter(Boolean).map(normalizeJid);
   const telefone = identificadores.find(id => /^\d{10,15}@s\.whatsapp\.net$/.test(id));
@@ -29,7 +30,7 @@ export function identidadePrivada(ids) {
   if (telefone) linhas.push('OWNER_NUMBER=' + telefone.split('@')[0]);
   if (lid) linhas.push('OWNER_LID=' + lid);
   if (!telefone && !lid) linhas.push('Nenhum identificador confirmado neste evento.');
-  linhas.push('Se você é o responsável pelo bot, use os valores disponíveis no Render. Mantenha esta mensagem no privado.');
+  linhas.push('Se você é o responsável pelo bot, use os valores disponíveis nas variáveis da Discloud. Mantenha esta mensagem no privado.');
   return linhas.join('\n');
 }
 
@@ -78,6 +79,7 @@ const adminCommands = new Set([
   'b', 'ban', 'kick', 'd', 'promover', 'rebaixar', 'grupo', 'abrirgp', 'fechargp',
   'limpar', 'programar', 'mensagem', 'antifanta', 'reacoes', 'marcar', 'linkgp', 'add', 'configurar', 'vozzumy', ...Object.keys(flags), ...extraAdmin, ...communityAdmin,
 ]);
+
 const basic = {
   menu: ({ arg, reply }) => reply(menu(arg)),
   ajuda: ({ reply }) => reply('Use !menu para ver os atalhos. Exemplos: !jogos, !musicas e !administracao.\n!menu completo lista tudo.\nResponda a uma mensagem ou marque alguém quando o comando pedir.'),
@@ -309,7 +311,15 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
               ? '🔒 O grupo foi fechado no horário programado.' : '🔓 O grupo foi aberto no horário programado.');
             await sock.sendMessage(jid, { text });
           } catch (error) {
-            logger.warn({ status: error.output?.statusCode, code: error.code }, 'Falha na agenda diária do grupo');
+            const status = Number(error?.output?.statusCode ?? error?.data?.code);
+            if (status === 403) {
+              const current = config.get(jid);
+              const saved = current.agenda?.[action];
+              if (saved && saved.time === time) {
+                config.save(jid, { ...current, agenda: { ...current.agenda, [action]: { ...saved, last: date } } });
+              }
+            }
+            logger.warn({ status, code: error.code, jid }, 'Falha na agenda diária do grupo');
           }
         }
       }
@@ -578,13 +588,16 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     const arg = match?.[2]?.trim() || '';
     if (msg.key.fromMe && (outgoing.has(jid + ':' + msg.key.id) || pendingReplies.has(jid + ':' + text))) return;
     let narrou = false;
-    const falaAtiva = (usaPrefixo || Boolean(request)) && !['totag', 'testarvoz', 'play', 'p'].includes(command);
+    const falaAtiva =
+      settings.vozComandos === true &&
+      (usaPrefixo || Boolean(request)) &&
+      !['totag', 'testarvoz', 'play', 'p', 'menu', 'regras'].includes(command);
     const update = changes => config.save(jid, { ...config.get(jid), ...changes });
     const voz = { jid, text, settings, update,
       send: (message, options) => send(message, { ...options, narrar: false }),
       reply: text => send({ text }, { narrar: false }),
     };
-    const narrarUmaVez = texto => {
+    const narrarUmaVoz = texto => {
       if (!falaAtiva || narrou || !texto) return;
       narrou = true;
       return responderVoz.narrar(voz, texto);
