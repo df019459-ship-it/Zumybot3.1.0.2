@@ -605,6 +605,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     const arg = match?.[2]?.trim() || '';
     if (msg.key.fromMe && (outgoing.has(jid + ':' + msg.key.id) || pendingReplies.has(jid + ':' + text))) return;
     let narrou = false;
+    let narrarUmaVoz = () => {};
     const falaAtiva =
       settings.vozComandos === true &&
       (usaPrefixo || Boolean(request)) &&
@@ -614,10 +615,10 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       send: (message, options) => send(message, { ...options, narrar: false }),
       reply: text => send({ text }, { narrar: false }),
     };
-    const narrarUmaVoz = texto => {
+    narrarUmaVoz = texto => {
       if (!falaAtiva || narrou || !texto) return;
       narrou = true;
-      return responderVoz.narrar(voz, texto);
+      return responderVoz?.narrar?.(voz, texto);
     };
     const send = async (message, { citar = true, narrar = true, fala, aguardarVoz = false } = {}) => {
       const outgoingText = message.text?.trim();
