@@ -427,6 +427,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
   const recent = new Map();
   let broadcasting = false;
   const lastCommand = new Map();
+  const lastAutoMark = new Map();
   const games = createGames();
   const integrations = createIntegrations({ downloadMedia, logger, env });
   const fetchFn = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined;
@@ -465,26 +466,29 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     if (name === 'ranklesbica') return [name, generalRank('Top Lésbica', '🩷')];
     if (name === 'ranklevel') {
       return [name, ({ jid, reply }) => {
-        const top = economy.topUsers(jid, 'level', 10);
+        const top = economy.topUsers?.(jid, 'level', 10) || [];
         if (!top.length) return reply('Ainda não há interações registadas neste grupo.');
         return reply('🏆 *Ranking de Nível & Patentes*\n' + top.map((u, i) => `${i + 1}. ${u.name} — Nv.${u.level} (${u.patent}) · 🪙 ${u.coins}`).join('\n'));
       }];
     }
     if (name === 'level') {
       return [name, ({ jid, actor, reply }) => {
-        const u = economy.ensureUser(jid, actor);
+        const u = economy.ensureUser?.(jid, actor);
+        if (!u) return reply('Ainda não há dados de nível para este usuário.');
         return reply(`📊 *${u.name}*\nNível: ${u.level}\nPatente: ${patentForLevel(u.level)}\nXP: ${u.xp}\nMoedas: 🪙 ${u.coins}`);
       }];
     }
     if (name === 'moedas') {
       return [name, ({ jid, actor, reply }) => {
-        const u = economy.ensureUser(jid, actor);
+        const u = economy.ensureUser?.(jid, actor);
+        if (!u) return reply('Ainda não há dados de moedas para este usuário.');
         return reply(`🪙 *${u.name}* tem *${u.coins}* moedas (sequência diária: ${u.dailyStreak || 0}d).`);
       }];
     }
     if (name === 'patente') {
       return [name, ({ jid, actor, reply }) => {
-        const u = economy.ensureUser(jid, actor);
+        const u = economy.ensureUser?.(jid, actor);
+        if (!u) return reply('Ainda não há dados de patente para este usuário.');
         return reply(`🎖️ *${u.name}* — Patente: *${patentForLevel(u.level)}* (Nível ${u.level}).`);
       }];
     }
@@ -718,7 +722,6 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
 
   const outgoing = new Map();
   const pendingReplies = new Set();
-  const lastAutoMark = new Map();
 
   async function handleGroup(sock, msg) {
     const jid = msg.key?.remoteJid;
@@ -843,10 +846,10 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       return [...aliases];
     }
     const findMember = identifiers => participants.find(member => identity(member).some(id => identifiers.includes(id)));
-    const sender = findMember(ids) || findMember(await aliasesFor(ids));
+    const sender = findMember(ids) || (ids.length ? findMember(await aliasesFor(ids)) : undefined);
     const actor = sender?.id || ids[0];
     if (!msg.key.fromMe && actor) {
-      try { economy.recordInteraction(jid, actor, msg.pushName, knownCommand ? 2 : 1); } catch {}
+      try { economy.recordInteraction?.(jid, actor, msg.pushName, knownCommand ? 2 : 1); } catch {}
     }
     let senderIds = [...new Set([...ids, ...identity(sender)])];
     if (command === 'meuid' || (ownerCommands.has(command) && !senderIds.includes(ownerJid))) {
@@ -856,7 +859,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     const isGroupOwner = [meta.owner, meta.ownerPn].some(id => id && senderIds.includes(normalizeJid(id)));
     const isAdmin = isOwner || isGroupOwner || ['admin', 'superadmin'].includes(sender?.admin) ||
       sender?.isAdmin === true || sender?.isSuperAdmin === true;
-    const bot = msg.key.fromMe ? sender : findMember(botIds) || findMember(await aliasesFor(botIds));
+    const bot = msg.key.fromMe ? sender : findMember(botIds) || (botIds.length ? findMember(await aliasesFor(botIds)) : undefined);
     const botAdmin = bot ? ['admin', 'superadmin'].includes(bot.admin) ||
       bot.isAdmin === true || bot.isSuperAdmin === true : undefined;
     if ((settings.antiporno || settings.castigos?.[actor]) &&
