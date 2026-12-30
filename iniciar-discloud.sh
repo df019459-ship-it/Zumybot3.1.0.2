@@ -46,10 +46,15 @@ fi
 
 echo "[ZUMY] Conectando ao WhatsApp ($ENTRY)"
 
-# Colapsa apenas o flood repetitivo do libsignal no stderr (1 aviso por janela de 60s),
-# preservando stdout e demais erros/stack traces reais.
-if command -v awk >/dev/null 2>&1; then
-  exec node "$ENTRY" 2> >(
+if command -v awk >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1; then
+  ERR_FIFO="/tmp/zumy-err-$$.fifo"
+  rm -f "$ERR_FIFO"
+  if mkfifo "$ERR_FIFO" 2>/dev/null; then
+    cleanup() {
+      rm -f "$ERR_FIFO"
+    }
+    trap cleanup EXIT INT TERM HUP
+
     awk '
       BEGIN { suppressed = 0; last_warn = 0; in_block = 0 }
       /Failed to decrypt message with any known session\.\.\./ {
@@ -71,8 +76,16 @@ if command -v awk >/dev/null 2>&1; then
         }
         print $0 > "/dev/stderr"
       }
-    '
-  )
+    ' <"$ERR_FIFO" &
+    FILTER_PID=$!
+
+    node "$ENTRY" 2>"$ERR_FIFO"
+    NODE_EXIT=$?
+
+    wait "$FILTER_PID" 2>/dev/null || true
+    cleanup
+    exit "$NODE_EXIT"
+  fi
 fi
 
 exec node "$ENTRY"
