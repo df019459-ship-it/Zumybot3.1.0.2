@@ -83,7 +83,7 @@ export const estilosVoz = Object.freeze({
 
 export function periodoDoDia(
   data = new Date(),
-  timeZone = 'America/Fortaleza',
+  timeZone = 'America/Maceio',
 ) {
   const hora = Number(
     new Intl.DateTimeFormat('pt-BR', {
@@ -742,7 +742,7 @@ export function criarVoz({
           contexto.text,
           periodoDoDia(
             new Date(),
-            env.BOT_TIMEZONE || 'America/Fortaleza'
+            env.BOT_TIMEZONE || 'America/Maceio'
           )
         );
 
@@ -820,4 +820,4 @@ export function criarVoz({
     conversar,
     testar,
   };
-      }
+}
