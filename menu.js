@@ -14,7 +14,7 @@ export const sections = [
     'antilink on|antilink off|antilink status|antispam on|antispam off|antivizu on|antivizu off|antivizu status|antigaviao on|antigaviao off|detectargado on|detectargado off|zoeira on|zoeira off'],
 
   ['RANKINGS', '🤣',
-    'rankcorno|rankmoia|ranknoia|rankcaloteiro|rankgaviao|rankgado|rankbebado|rankfofoqueiro|rankpreguicoso|rankdoido|rankciumento|rankpegador|ranksumido|rankchorao|ranksortudo|rankazarado|ranklevel|rankativos|rankdia|ranklesbica|rankgay|rankmentiroso|topfood|checkativos|atividades|inativos'],
+    'rankcorno|rankmoia|ranknoia|rankcaloteiro|rankgaviao|rankgado|rankbebado|rankfofoqueiro|rankpreguicoso|rankdoido|rankciumento|rankpegador|ranksumido|rankchorao|ranksortudo|rankazarado|ranklevel|level|moedas|patente|rankativos|rankdia|ranklesbica|rankgay|rankmentiroso|topfood|checkativos|atividades|inativos'],
 
   ['RELACIONAMENTOS', '❤️',
     'ship|casal|compatibilidade|apaixonado|crush|casamento|divorcio|beijo|namorar|quemmeama|quemmetraiu|perfil|amizade|pegar|cancelarpedido|terminanamoro|aceitar|curriculo|dogolpe|golpe'],
@@ -35,7 +35,7 @@ export const sections = [
     'ia|perguntar|resumir|traduzir'],
 
   ['PROPRIETÁRIO', '⚙️',
-    'ativar|reiniciar|bloquear|desbloquear|broadcast|grupos'],
+    'ativar|reiniciar|bloquear|desbloquear|broadcast|grupos|modoaluguel|aluguel'],
 
   ['ANTI-CONTEÚDO', '🚫',
     'antiimg|antivideo|antiaudio|antisticker|antiloc|anticontato|antidoc|anticatalogo|antinotas|antipayment|antienquete'],
@@ -139,6 +139,8 @@ const usage = {
   vozzumy: ' anime/doce/calma/brava/grave',
   apelido: ' [nome ou reset]',
   enquete: ' Pergunta | Opção 1 | Opção 2',
+  modoaluguel: ' on/off/status',
+  aluguel: ' pix/renovar/alterar/cancelar/status',
 };
 
 function category(section) {
