@@ -1,5 +1,4 @@
 import { randomInt } from 'node:crypto';
-
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as originalMenu from './menu.js';
