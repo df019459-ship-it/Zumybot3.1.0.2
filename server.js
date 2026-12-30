@@ -1,3 +1,4 @@
+
 import express from 'express';
 import pino from 'pino';
 import QRCode from 'qrcode';
@@ -860,15 +861,16 @@ async function connect() {
       if (paused && !control) continue;
       const isCommand = text.startsWith(prefix) || /^zoom(?:$|[\s,:])/i.test(text);
       const hasTrigger = isCommand || chamouZumy(text);
-      if (type === 'append' || (fromMe && hasTrigger)) {
-        const sentAt = Number(msg.messageTimestamp) * 1000;
+      const sentAt = Number(msg.messageTimestamp) * 1000;
+      if (type === 'append') {
+        if (!Number.isFinite(sentAt) || now - sentAt > 30_000) continue;
+      }
+      if (fromMe && hasTrigger) {
         if (
-          !fromMe ||
-          !hasTrigger ||
           !connectedAt ||
           !Number.isFinite(sentAt) ||
-          sentAt < Math.max(connectedAt - 999, now - 30_000) ||
-          sentAt > now + 10_000
+          sentAt < connectedAt - 5_000 ||
+          sentAt > now + 30_000
         ) {
           continue;
         }
