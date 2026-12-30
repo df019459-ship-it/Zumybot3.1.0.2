@@ -139,7 +139,7 @@ const basic = {
   infobot: ({ reply }) => reply('🤖 ' + botName + ' · Bot para grupos · Prefixo ' + prefix),
 };
 
-const rankings = sections[3].commands;
+const rankings = Array.isArray(sections?.[3]?.commands) ? sections[3].commands : [];
 const relationships = {
   ship: 'Combinação do casal',
   casal: 'Casal sorteado',
