@@ -1,3 +1,15 @@
+const origStderrWrite = process.stderr.write.bind(process.stderr);
+const signalNoisePattern = /(MessageCounterError|Key used already or never filled|Failed to decrypt message with any known session|SessionCipher\.(doDecryptWhisperMessage|decryptWithSessions)|queue_job\.js)/;
+
+process.stderr.write = (chunk, encoding, callback) => {
+  const text = typeof chunk === 'string' ? chunk : chunk?.toString(encoding || 'utf8') || '';
+  if (signalNoisePattern.test(text)) {
+    if (typeof callback === 'function') callback();
+    return true;
+  }
+  return origStderrWrite(chunk, encoding, callback);
+};
+
 import express from 'express';
 import pino from 'pino';
 import QRCode from 'qrcode';
