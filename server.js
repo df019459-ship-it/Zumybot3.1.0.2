@@ -876,7 +876,12 @@ async function connect() {
         !fromMe &&
         /^\d+(?::\d+)?@(lid|s\.whatsapp\.net|c\.us)$/.test(remoteJid) &&
         text.toLowerCase() === prefix + 'meuid';
-      if (!group && !identityRequest) continue;
+      const pingDirect =
+        !group &&
+        type === 'notify' &&
+        !fromMe &&
+        text.toLowerCase() === prefix + 'ping';
+      if (!group && !identityRequest && !pingDirect) continue;
       const control = group && new RegExp('^' + prefix + 'ativar(?:\\s+bot)?$', 'i').test(text);
       if (paused && !control) continue;
       const isCommand = text.startsWith(prefix) || /^zoom(?:$|[\s,:])/i.test(text);
@@ -906,6 +911,8 @@ async function connect() {
       try {
         if (identityRequest) {
           await current.sendMessage(remoteJid, { text: identidadePrivada([remoteJid, remoteJidAlt]) });
+        } else if (pingDirect) {
+          await current.sendMessage(remoteJid, { text: 'pong' }, { quoted: msg });
         } else {
           await handleGroup(current, msg);
         }
