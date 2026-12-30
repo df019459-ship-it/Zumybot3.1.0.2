@@ -46,17 +46,33 @@ fi
 
 echo "[ZUMY] Conectando ao WhatsApp ($ENTRY)"
 
-if command -v awk >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1; then
+# Só ativa o filtro se o awk suportar systime() (gawk/mawk compatível);
+# caso contrário, executa node direto sem risco de FIFO travar.
+if command -v awk >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1 && awk 'BEGIN { exit systime() ? 0 : 1 }' 2>/dev/null; then
   ERR_FIFO="/tmp/zumy-err-$$.fifo"
   rm -f "$ERR_FIFO"
   if mkfifo "$ERR_FIFO" 2>/dev/null; then
+    NODE_PID=""
+    FILTER_PID=""
+
     cleanup() {
+      if [ -n "$NODE_PID" ] && kill -0 "$NODE_PID" 2>/dev/null; then
+        kill -TERM "$NODE_PID" 2>/dev/null || true
+        wait "$NODE_PID" 2>/dev/null || true
+      fi
+      if [ -n "$FILTER_PID" ] && kill -0 "$FILTER_PID" 2>/dev/null; then
+        kill -TERM "$FILTER_PID" 2>/dev/null || true
+        wait "$FILTER_PID" 2>/dev/null || true
+      fi
       rm -f "$ERR_FIFO"
     }
     trap cleanup EXIT INT TERM HUP
 
+    # Abre o FIFO em leitura/escrita no fd 3 para não bloquear antes do node iniciar
+    exec 3<>"$ERR_FIFO"
+
     awk '
-      BEGIN { suppressed = 0; last_warn = 0; in_block = 0 }
+      BEGIN { suppressed = 0; last_warn = systime(); in_block = 0 }
       /Failed to decrypt message with any known session\.\.\./ {
         in_block = 1; suppressed++; next
       }
@@ -71,19 +87,31 @@ if command -v awk >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1; then
         now = systime()
         if (suppressed > 0 && (now - last_warn >= 60)) {
           printf "[ZUMY] %d falhas transitórias de sessão Signal suprimidas nos últimos 60s\n", suppressed > "/dev/stderr"
+          fflush("/dev/stderr")
           suppressed = 0
           last_warn = now
         }
         print $0 > "/dev/stderr"
+        fflush("/dev/stderr")
       }
-    ' <"$ERR_FIFO" &
+    ' <&3 &
     FILTER_PID=$!
 
-    node "$ENTRY" 2>"$ERR_FIFO"
+    node "$ENTRY" 2>&3 &
+    NODE_PID=$!
+
+    exec 3<&-
+    exec 3>&-
+
+    wait "$NODE_PID"
     NODE_EXIT=$?
+    NODE_PID=""
 
     wait "$FILTER_PID" 2>/dev/null || true
-    cleanup
+    FILTER_PID=""
+
+    rm -f "$ERR_FIFO"
+    trap - EXIT INT TERM HUP
     exit "$NODE_EXIT"
   fi
 fi
