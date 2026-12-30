@@ -1,7 +1,7 @@
 export const botName = 'ZUMY';
 export const ownerName = 'T.K PLAY TV';
 export const prefix = '!';
-export const ownerNumber = '5582996813027';
+export const ownerNumber = '5511970157071';
 
 export const sections = [
   ['PRINCIPAL', '📋',
