@@ -1,3 +1,15 @@
+const origStderrWrite = process.stderr.write.bind(process.stderr);
+const signalNoisePattern = /(MessageCounterError|Key used already or never filled|Failed to decrypt message with any known session|SessionCipher\.(doDecryptWhisperMessage|decryptWithSessions)|queue_job\.js)/;
+
+process.stderr.write = (chunk, encoding, callback) => {
+  const text = typeof chunk === 'string' ? chunk : chunk?.toString(encoding || 'utf8') || '';
+  if (signalNoisePattern.test(text)) {
+    if (typeof callback === 'function') callback();
+    return true;
+  }
+  return origStderrWrite(chunk, encoding, callback);
+};
+
 import express from 'express';
 import pino from 'pino';
 import QRCode from 'qrcode';
@@ -52,6 +64,14 @@ process.on('unhandledRejection', (reason) => {
 });
 
 process.on('uncaughtException', (error) => {
+  if (isRetrySessionNoise(error)) {
+    const now = Date.now();
+    if (now - lastRetryNoiseAt >= 60_000) {
+      lastRetryNoiseAt = now;
+      logger.warn({ code: 400 }, 'Exceção transitória de retry de sessão Signal (suprimida por 60s)');
+    }
+    return;
+  }
   logger.fatal({ err: error }, 'Uncaught exception no ZUMY; a encerrar para reiniciar');
   if (shuttingDown) return;
   shuttingDown = true;
@@ -91,12 +111,14 @@ function validateOwner(value) {
 
 let ownerSaved;
 try {
-  const parsed = JSON.parse(readFileSync(ownerPath, 'utf8'));
-  ownerSaved = validateOwner(parsed);
-  if (!ownerSaved) logger.warn('O cadastro do dono salvo no disco é inválido; usando padrão.');
+  const parsedOwner = JSON.parse(readFileSync(ownerPath, 'utf8'));
+  ownerSaved = validateOwner(parsedOwner);
+  if (!ownerSaved) {
+    logger.warn('O cadastro do dono guardado no disco é inválido; a usar o padrão.');
+  }
 } catch (error) {
   if (error.code !== 'ENOENT') {
-    logger.warn({ err: error }, 'Falha ao ler zumy-dono.json; usando padrão.');
+    logger.warn({ err: error }, 'Falha ao ler zumy-dono.json; a usar cadastro padrão.');
   }
 }
 
@@ -137,7 +159,7 @@ let discloudPairingRequested = false;
 let discloudPairingReset = false;
 
 if (discloudPairingInput && !discloudPairingEnabled) {
-  logger.warn('DISCLOUD_PAIR_NUMBER inválido. Informe 55 + DDD + número da conta do WhatsApp.');
+  logger.warn('DISCLOUD_PAIR_NUMBER inválido. Informa 55 + DDD + número da conta do WhatsApp.');
 }
 
 function unwrapMediaMessage(msg) {
@@ -230,17 +252,17 @@ const handleGroup = createGroupHandler({
 
 const protect = (req, res, next) => {
   if (!adminToken) {
-    return res.status(503).json({ error: 'Configure ADMIN_TOKEN nas variáveis da aplicação na Discloud' });
+    return res.status(503).json({ error: 'Configura ADMIN_TOKEN nas variáveis da aplicação na Discloud' });
   }
   if (req.get('authorization') !== `Bearer ${adminToken}`) {
-    return res.status(401).json({ error: 'Token incorreto. Use o ADMIN_TOKEN do serviço ZUMYBOT-3.0.' });
+    return res.status(401).json({ error: 'Token incorreto. Usa o ADMIN_TOKEN do serviço ZUMY.' });
   }
   next();
 };
 
 app.get('/', (_req, res) =>
   res.type('html').send(
-    `<html lang="pt-br"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZUMY</title><body style="font:18px system-ui;background:#101a28;color:white;padding:24px"><h1>🤖 ZUMY</h1><p>Status público: <b>${status}</b></p><p>Use /health para conferir a conexão. <a href="/parear" style="color:#8af0bb">Abrir painel de autenticação e configuração</a>.</p></body></html>`
+    `<html lang="pt-pt"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZUMY</title><body style="font:18px system-ui;background:#101a28;color:white;padding:24px"><h1>🤖 ZUMY</h1><p>Estado público: <b>${status}</b></p><p>Usa /health para conferir a ligação. <a href="/parear" style="color:#8af0bb">Abrir painel de autenticação e configuração</a>.</p></body></html>`
   )
 );
 
@@ -257,10 +279,10 @@ app.get('/parear', (_req, res) => {
     'Referrer-Policy': 'no-referrer',
   });
   res.type('html').send(`<!doctype html>
-<html lang="pt-BR">
+<html lang="pt-PT">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Parear ZUMY</title>
+<title>Emparelhar ZUMY</title>
 <style nonce="${nonce}">
   * { box-sizing: border-box; }
   body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 24px; background: #101a28; color: #fff; }
@@ -278,7 +300,7 @@ app.get('/parear', (_req, res) => {
 </style>
 <main>
   <h1>Painel do ZUMY</h1>
-  <p>Use o token de administração para vincular o WhatsApp, cadastrar o dono e sincronizar os grupos.</p>
+  <p>Usa o token de administração para associar o WhatsApp, registar o dono e sincronizar os grupos.</p>
   <form id="pair" autocomplete="off">
     <label for="number">Número do bot com código do país</label>
     <input id="number" type="tel" inputmode="tel" placeholder="55 + DDD + número" required maxlength="25">
@@ -290,12 +312,12 @@ app.get('/parear', (_req, res) => {
   </form>
   <p id="result" role="status"></p>
   <p id="code"></p>
-  <img id="qr" alt="QR Code de pareamento" hidden>
-  <p>No WhatsApp do bot, abra <strong>Aparelhos conectados → Conectar um aparelho → Conectar com número de telefone</strong>.</p>
-  <a href="/health">Ver status do bot</a>
+  <img id="qr" alt="QR Code de emparelhamento" hidden>
+  <p>No WhatsApp do bot, abre <strong>Dispositivos associados → Associar dispositivo → Associar com número de telefone</strong>.</p>
+  <a href="/health">Ver estado do bot</a>
   <section>
     <h2>Dono do bot</h2>
-    <button type="button" id="settings-load">Carregar cadastro</button>
+    <button type="button" id="settings-load">Carregar registo</button>
     <form id="owner" autocomplete="off">
       <label for="owner-name">Nome do responsável</label>
       <input id="owner-name" required maxlength="60">
@@ -303,7 +325,7 @@ app.get('/parear', (_req, res) => {
       <input id="owner-number" type="tel" required maxlength="25">
       <label for="owner-lid">LID do dono, se disponível pelo !meuid</label>
       <input id="owner-lid" placeholder="Opcional" maxlength="40">
-      <button>Salvar dono</button>
+      <button>Guardar dono</button>
     </form>
     <p id="owner-result" role="status"></p>
   </section>
@@ -312,7 +334,7 @@ app.get('/parear', (_req, res) => {
     <button type="button" id="settings-groups">Sincronizar grupos</button>
     <form id="group">
       <label for="group-id">Grupo do WhatsApp</label>
-      <select id="group-id" required><option value="">Sincronize para selecionar</option></select>
+      <select id="group-id" required><option value="">Sincroniza para selecionar</option></select>
       <fieldset id="group-fields" disabled>
         <legend>Configuração do grupo selecionado</legend>
         <label for="group-name">Apelido da Zumy</label>
@@ -327,7 +349,7 @@ app.get('/parear', (_req, res) => {
         <textarea id="group-welcome2" maxlength="500"></textarea>
         <label for="group-goodbye2">Saída 2</label>
         <textarea id="group-goodbye2" maxlength="500"></textarea>
-        <button>Salvar grupo</button>
+        <button>Guardar grupo</button>
       </fieldset>
     </form>
     <p id="group-result" role="status"></p>
@@ -344,7 +366,7 @@ app.get('/parear', (_req, res) => {
   async function pair(action) {
     if (buttons[0].disabled) return;
     if (!token.value.trim()) {
-      result.textContent = 'Informe o ADMIN_TOKEN da Discloud.';
+      result.textContent = 'Informa o ADMIN_TOKEN da Discloud.';
       token.focus();
       return;
     }
@@ -352,7 +374,7 @@ app.get('/parear', (_req, res) => {
     qrImage.hidden = true;
     qrImage.removeAttribute('src');
     code.textContent = '';
-    result.textContent = 'Aguarde…';
+    result.textContent = 'Aguarda…';
     const authorization = 'Bearer ' + token.value.trim();
     try {
       const options = { headers: { Authorization: authorization }, cache: 'no-store' };
@@ -363,20 +385,20 @@ app.get('/parear', (_req, res) => {
       }
       const response = await fetch('/admin/' + action, options);
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Não foi possível concluir a solicitação.');
+      if (!response.ok) throw new Error(data.error || 'Não foi possível concluir o pedido.');
       if (action === 'qr-image') {
         qrImage.src = data.image;
         qrImage.hidden = false;
-        result.textContent = 'Escaneie o QR Code em Aparelhos conectados. Se expirar, toque em Mostrar QR Code de novo.';
+        result.textContent = 'Lê o QR Code em Dispositivos associados. Se expirar, toca em Mostrar QR Code novamente.';
       } else if (action === 'pair-reset') {
-        result.textContent = 'Nova sessão em preparação. Aguarde alguns segundos e tente Mostrar QR Code ou Gerar código.';
+        result.textContent = 'Nova sessão em preparação. Aguarda alguns segundos e tenta Mostrar QR Code ou Gerar código.';
       } else {
         code.textContent = data.code;
-        result.textContent = 'Digite este código no WhatsApp do bot.';
+        result.textContent = 'Introduz este código no WhatsApp do bot.';
       }
     } catch (error) {
       result.textContent = error.message === 'Failed to fetch'
-        ? 'Falha ao acessar o serviço. Tente novamente.'
+        ? 'Falha ao aceder ao serviço. Tenta novamente.'
         : error.message;
     } finally {
       buttons.forEach(button => button.disabled = false);
@@ -387,7 +409,7 @@ app.get('/parear', (_req, res) => {
   document.getElementById('reset').addEventListener('click', () => void pair('pair-reset'));
   const el = id => document.getElementById(id);
   async function admin(path, body) {
-    if (!token.value.trim()) throw new Error('Informe o ADMIN_TOKEN da Discloud.');
+    if (!token.value.trim()) throw new Error('Informa o ADMIN_TOKEN da Discloud.');
     const headers = { Authorization: 'Bearer ' + token.value.trim() };
     const options = { headers, cache: 'no-store' };
     if (body !== undefined) {
@@ -402,7 +424,7 @@ app.get('/parear', (_req, res) => {
   }
   async function executar(statusId, action) {
     const aviso = el(statusId);
-    aviso.textContent = 'Aguarde…';
+    aviso.textContent = 'Aguarda…';
     try { aviso.textContent = await action(); }
     catch (error) { aviso.textContent = error.message; }
   }
@@ -411,13 +433,13 @@ app.get('/parear', (_req, res) => {
     el('owner-name').value = dono.name;
     el('owner-number').value = dono.number;
     el('owner-lid').value = dono.lid || '';
-    return 'Cadastro carregado.';
+    return 'Registo carregado.';
   }));
   el('owner').addEventListener('submit', event => {
     event.preventDefault();
     void executar('owner-result', async () => {
       await admin('owner', { name: el('owner-name').value, number: el('owner-number').value, lid: el('owner-lid').value });
-      return 'Dono salvo. Teste !dono e !reiniciar no grupo.';
+      return 'Dono guardado. Testa !dono e !reiniciar no grupo.';
     });
   });
   const fields = {
@@ -431,7 +453,7 @@ app.get('/parear', (_req, res) => {
     el('group-fields').disabled = true;
     const first = document.createElement('option');
     first.value = '';
-    first.textContent = 'Selecione um grupo';
+    first.textContent = 'Seleciona um grupo';
     el('group-id').replaceChildren(first);
     for (const group of groups) {
       const option = document.createElement('option');
@@ -439,7 +461,7 @@ app.get('/parear', (_req, res) => {
       option.textContent = group.name;
       el('group-id').append(option);
     }
-    return groups.length ? 'Grupos sincronizados. Selecione um grupo.' : 'O bot não participa de grupos.';
+    return groups.length ? 'Grupos sincronizados. Seleciona um grupo.' : 'O bot não participa em grupos.';
   }));
   el('group-id').addEventListener('change', () => {
     const selection = ++groupSelection;
@@ -460,7 +482,7 @@ app.get('/parear', (_req, res) => {
     const values = Object.fromEntries(Object.entries(fields).map(([key, id]) => [key, el(id).value]));
     void executar('group-result', async () => {
       await admin('group', { jid, ...values });
-      return 'Configuração do grupo salva. O bot já pode usá-la.';
+      return 'Configuração do grupo guardada. O bot já pode usá-la.';
     });
   });
 </script>
@@ -480,11 +502,15 @@ app.post('/admin/owner', protect, (req, res) => {
   res.set('Cache-Control', 'no-store');
   const candidate = validateOwner(req.body);
   if (!candidate) {
-    return res.status(400).json({ error: 'Use um nome de até 60 caracteres, número com DDI e DDD e, se informado, LID no formato 12345@lid.' });
+    return res
+      .status(400)
+      .json({ error: 'Usa um nome até 60 caracteres, número com DDI e DDD e, se indicado, LID no formato 12345@lid.' });
   }
   const previous = ownerSaved || defaultOwner;
   if (candidate.number !== previous.number && candidate.lid && candidate.lid === previous.lid) {
-    return res.status(400).json({ error: 'Ao trocar o número do dono, informe o LID da nova conta ou deixe o campo vazio.' });
+    return res
+      .status(400)
+      .json({ error: 'Ao alterar o número do dono, indica o LID da nova conta ou deixa o campo vazio.' });
   }
   try {
     writeFileSync(ownerPath + '.tmp', JSON.stringify(candidate), { mode: 0o600 });
@@ -492,8 +518,8 @@ app.post('/admin/owner', protect, (req, res) => {
     ownerSaved = candidate;
     return res.json({ saved: true });
   } catch (error) {
-    logger.error({ code: error.code }, 'Falha ao salvar dono');
-    return res.status(500).json({ error: 'Não consegui gravar o dono. Confira SESSION_DIR na Discloud.' });
+    logger.error({ code: error.code }, 'Falha ao guardar dono');
+    return res.status(500).json({ error: 'Não consegui gravar o dono. Confirma SESSION_DIR na Discloud.' });
   }
 });
 
@@ -504,17 +530,17 @@ async function connectedGroups(res, operation) {
   res.set('Cache-Control', 'no-store');
   const current = sock;
   if (status !== 'conectado' || !current) {
-    return res.status(409).json({ error: 'Conecte o WhatsApp para sincronizar os grupos.' });
+    return res.status(409).json({ error: 'Liga o WhatsApp para sincronizar os grupos.' });
   }
   try {
     const groups = await current.groupFetchAllParticipating();
     if (current !== sock || status !== 'conectado') {
-      return res.status(409).json({ error: 'A conexão mudou. Sincronize novamente.' });
+      return res.status(409).json({ error: 'A ligação mudou. Sincroniza novamente.' });
     }
     return operation(groups);
   } catch (error) {
     logger.warn({ code: error.code }, 'Falha no painel de grupos');
-    return res.status(502).json({ error: 'Não consegui sincronizar os grupos. Confira a conexão e os logs da Discloud.' });
+    return res.status(502).json({ error: 'Não consegui sincronizar os grupos. Confirma a ligação e os registos da Discloud.' });
   }
 }
 
@@ -540,7 +566,7 @@ app.get('/admin/group', protect, (req, res) =>
   connectedGroups(res, groups => {
     const jid = req.query.jid;
     if (typeof jid !== 'string' || !groupId.test(jid) || !Object.hasOwn(groups, jid)) {
-      return res.status(404).json({ error: 'O WhatsApp conectado não participa desse grupo.' });
+      return res.status(404).json({ error: 'O WhatsApp ligado não participa nesse grupo.' });
     }
     return res.json(groupSettings(jid));
   })
@@ -550,41 +576,41 @@ app.post('/admin/group', protect, (req, res) =>
   connectedGroups(res, groups => {
     const { jid, mode } = req.body || {};
     if (typeof jid !== 'string' || !groupId.test(jid) || !Object.hasOwn(groups, jid)) {
-      return res.status(404).json({ error: 'O WhatsApp conectado não participa desse grupo.' });
+      return res.status(404).json({ error: 'O WhatsApp ligado não participa nesse grupo.' });
     }
     const fields = Object.entries(groupFields);
     if (
       !['off', 'one', 'two'].includes(mode) ||
       fields.some(([key, length]) => typeof req.body[key] !== 'string' || req.body[key].length > length)
     ) {
-      return res.status(400).json({ error: 'Revise os campos. Apelido: até 32 caracteres. Legendas: até 500.' });
+      return res.status(400).json({ error: 'Revê os campos. Apelido: até 32 caracteres. Legendas: até 500.' });
     }
     const changes = Object.fromEntries(fields.map(([key]) => [key, req.body[key].trim()]));
     try {
       handleGroup.saveGroupSettings(jid, { ...changes, bemvindo: mode === 'one', bemvindo2: mode === 'two' });
       return res.json(groupSettings(jid));
     } catch (error) {
-      logger.error({ code: error.code }, 'Falha ao salvar configuração do grupo');
-      return res.status(500).json({ error: 'Não consegui gravar o grupo. Confira SESSION_DIR na Discloud.' });
+      logger.error({ code: error.code }, 'Falha ao guardar configuração do grupo');
+      return res.status(500).json({ error: 'Não consegui gravar o grupo. Confirma SESSION_DIR na Discloud.' });
     }
   })
 );
 
 app.get('/admin/status', protect, (_req, res) => res.json({ status, paused, qrDisponivel: !!qr }));
 app.post('/admin/pause', protect, (req, res) => {
-  if (typeof req.body?.paused !== 'boolean') return res.status(400).json({ error: 'Informe paused como true ou false' });
+  if (typeof req.body?.paused !== 'boolean') return res.status(400).json({ error: 'Indica paused como true ou false' });
   paused = req.body.paused;
   res.json({ paused });
 });
 app.get('/admin/qr', protect, (_req, res) => res.json({ qr: qr || null }));
 
 function pairingProblem() {
-  if (status === 'conectado') return 'O ZUMY já está conectado ao WhatsApp.';
+  if (status === 'conectado') return 'O ZUMY já está ligado ao WhatsApp.';
   if (status === 'sessao_expirada' || status === 'conexao_substituida') {
-    return 'A sessão está encerrada. Toque em Preparar nova sessão.';
+    return 'A sessão está encerrada. Toca em Preparar nova sessão.';
   }
   if (!sock || !qr || status !== 'aguardando_pareamento') {
-    return 'O WhatsApp ainda está preparando o pareamento. Aguarde alguns segundos.';
+    return 'O WhatsApp ainda está a preparar o emparelhamento. Aguarda alguns segundos.';
   }
 }
 
@@ -596,30 +622,30 @@ app.get('/admin/qr-image', protect, async (_req, res) => {
     const image = await QRCode.toDataURL(qr, { width: 300, margin: 3 });
     return res.json({ image });
   } catch {
-    return res.status(500).json({ error: 'Não foi possível desenhar o QR Code. Tente Gerar código.' });
+    return res.status(500).json({ error: 'Não foi possível desenhar o QR Code. Tenta Gerar código.' });
   }
 });
 
 app.post('/admin/pair', protect, async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const number = String(req.body?.number || '').replace(/\D/g, '');
-  if (!/^55\d{10,11}$/.test(number)) return res.status(400).json({ error: 'Informe 55 + DDD + número do bot.' });
+  if (!/^55\d{10,11}$/.test(number)) return res.status(400).json({ error: 'Informa 55 + DDD + número do bot.' });
   const problema = pairingProblem();
   if (problema) return res.status(409).json({ error: problema });
-  if (pairingInProgress) return res.status(409).json({ error: 'Já existe um pedido de código em andamento.' });
+  if (pairingInProgress) return res.status(409).json({ error: 'Já existe um pedido de código em curso.' });
   pairingInProgress = true;
   const current = sock;
   try {
     const code = await current.requestPairingCode(number);
     if (sock !== current && status !== 'conectado') {
-      return res.status(409).json({ error: 'A conexão mudou durante o pedido. Aguarde e tente novamente.' });
+      return res.status(409).json({ error: 'A ligação mudou durante o pedido. Aguarda e tenta novamente.' });
     }
     return res.json({ code });
   } catch (error) {
     const code = error.output?.statusCode || error.code;
-    logger.warn({ code, name: error.name }, 'Falha ao gerar código de pareamento');
+    logger.warn({ code, name: error.name }, 'Falha ao gerar código de emparelhamento');
     const hint = code ? ' Código do erro: ' + code + '.' : '';
-    return res.status(502).json({ error: 'O WhatsApp não gerou o código. Tente Mostrar QR Code.' + hint });
+    return res.status(502).json({ error: 'O WhatsApp não gerou o código. Tenta Mostrar QR Code.' + hint });
   } finally {
     pairingInProgress = false;
   }
@@ -628,10 +654,10 @@ app.post('/admin/pair', protect, async (req, res) => {
 app.post('/admin/pair-reset', protect, (_req, res) => {
   res.set('Cache-Control', 'no-store');
   if (status === 'conectado') {
-    return res.status(409).json({ error: 'O WhatsApp já está conectado. A sessão ativa foi preservada.' });
+    return res.status(409).json({ error: 'O WhatsApp já está ligado. A sessão ativa foi preservada.' });
   }
   if (pairingInProgress || !['sessao_expirada', 'conexao_substituida', 'aguardando_pareamento'].includes(status)) {
-    return res.status(409).json({ error: 'Aguarde a tentativa atual terminar antes de preparar uma nova sessão.' });
+    return res.status(409).json({ error: 'Aguarda que a tentativa atual termine antes de preparar uma nova sessão.' });
   }
   try {
     prepareNewAuthFolder();
@@ -655,7 +681,7 @@ app.post('/admin/pair-reset', protect, (_req, res) => {
     return res.status(202).json({ status });
   } catch (error) {
     logger.error({ name: error.name, code: error.code }, 'Falha ao preparar nova sessão');
-    return res.status(500).json({ error: 'Não foi possível preparar a sessão. Confira SESSION_DIR e os logs da Discloud.' });
+    return res.status(500).json({ error: 'Não foi possível preparar a sessão. Confirma SESSION_DIR e os registos da Discloud.' });
   }
 });
 
@@ -680,7 +706,7 @@ async function startConnection() {
   } catch (error) {
     if (!shuttingDown) {
       status = 'aguardando_reconexao';
-      logger.error({ err: error }, 'Falha ao iniciar conexão WhatsApp');
+      logger.error({ err: error }, 'Falha ao iniciar ligação WhatsApp');
       scheduleReconnect();
     }
   } finally {
@@ -695,12 +721,12 @@ async function requestDiscloudPairing(current, epoch) {
   try {
     const code = await current.requestPairingCode(discloudPairingNumber);
     if (epoch === connectEpoch && current === sock && status === 'aguardando_pareamento') {
-      logger.warn({ codigoPareamento: code }, 'Use este código temporário em Aparelhos conectados no WhatsApp');
+      logger.warn({ codigoPareamento: code }, 'Usa este código temporário em Dispositivos associados no WhatsApp');
     }
   } catch (error) {
     logger.warn(
       { code: error.output?.statusCode || error.code },
-      'Falha ao gerar código. Reinicie a aplicação para tentar novamente.'
+      'Falha ao gerar código. Reinicia a aplicação para tentar novamente.'
     );
   } finally {
     pairingInProgress = false;
@@ -749,15 +775,15 @@ async function connect() {
 
   const connectWatchdog = setTimeout(() => {
     if (epoch !== connectEpoch || current !== sock || status !== 'conectando' || shuttingDown) return;
-    logger.warn('Conexão demorou mais de 75 segundos; tentando novamente com a sessão salva');
+    logger.warn('A ligação demorou mais de 75 segundos; a tentar novamente com a sessão guardada');
     sock = null;
     qr = null;
     status = 'aguardando_reconexao';
     scheduleReconnect();
     try {
-      current.end(new Error('Tempo limite para conexão'));
+      current.end(new Error('Tempo limite para ligação'));
     } catch (error) {
-      logger.warn({ name: error.name }, 'Falha ao fechar conexão travada');
+      logger.warn({ name: error.name }, 'Falha ao fechar ligação bloqueada');
     }
   }, 75000);
   connectWatchdog.unref();
@@ -766,7 +792,7 @@ async function connect() {
   let connectedAt = 0;
 
   current.ev.on('creds.update', () => {
-    Promise.resolve(saveCreds()).catch(error => logger.error({ err: error }, 'Falha ao salvar sessão WhatsApp'));
+    Promise.resolve(saveCreds()).catch(error => logger.error({ err: error }, 'Falha ao guardar sessão WhatsApp'));
   });
 
   current.ev.on('connection.update', ({ connection, lastDisconnect, qr: nextQr }) => {
@@ -775,7 +801,7 @@ async function connect() {
     if (nextQr) {
       status = 'aguardando_pareamento';
       qr = nextQr;
-      logger.info('QR de pareamento disponível');
+      logger.info('QR de emparelhamento disponível');
       void requestDiscloudPairing(current, epoch);
     }
     if (connection === 'open') {
@@ -783,13 +809,13 @@ async function connect() {
       status = 'conectado';
       qr = null;
       attempt = 0;
-      logger.info('ZUMY WhatsApp conectado');
+      logger.info('ZUMY WhatsApp ligado');
     }
     if (connection === 'close') {
       sock = null;
       qr = null;
       const code = lastDisconnect?.error?.output?.statusCode;
-      logger.warn({ code }, 'Conexão WhatsApp encerrada');
+      logger.warn({ code }, 'Ligação WhatsApp encerrada');
       if (shuttingDown) return;
       if (code === DisconnectReason.loggedOut) {
         status = 'sessao_expirada';
@@ -801,16 +827,16 @@ async function connect() {
             attempt = 0;
             scheduleReconnect();
           } catch (error) {
-            logger.error({ code: error.code }, 'Não foi possível criar uma sessão nova. Confira SESSION_DIR.');
+            logger.error({ code: error.code }, 'Não foi possível criar uma sessão nova. Confirma SESSION_DIR.');
           }
           return;
         }
-        logger.warn('Sessão WhatsApp encerrada. Configure DISCLOUD_PAIR_NUMBER na Discloud e reinicie para parear.');
+        logger.warn('Sessão WhatsApp encerrada. Configura DISCLOUD_PAIR_NUMBER na Discloud e reinicia para emparelhar.');
         return;
       }
       if (code === DisconnectReason.connectionReplaced) {
         status = 'conexao_substituida';
-        logger.warn('Conexão substituída. Confira se a sessão está aberta em outra instância.');
+        logger.warn('Ligação substituída. Confirma se a sessão está aberta noutra instância.');
         return;
       }
       status = 'aguardando_reconexao';
@@ -869,9 +895,16 @@ async function connect() {
       const isCommand = text.startsWith(prefix) || /^zoom(?:$|[\s,:])/i.test(text);
       const hasTrigger = isCommand || chamouZumy(text);
       const sentAt = Number(msg.messageTimestamp) * 1000;
-      if (type === 'append' && (!Number.isFinite(sentAt) || now - sentAt > 30_000)) continue;
+      if (type === 'append') {
+        if (!Number.isFinite(sentAt) || now - sentAt > 30_000) continue;
+      }
       if (fromMe && hasTrigger) {
-        if (!connectedAt || !Number.isFinite(sentAt) || sentAt < connectedAt - 5_000 || sentAt > now + 30_000) {
+        if (
+          !connectedAt ||
+          !Number.isFinite(sentAt) ||
+          sentAt < connectedAt - 5_000 ||
+          sentAt > now + 30_000
+        ) {
           continue;
         }
       }
