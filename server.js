@@ -1,4 +1,3 @@
-
 import express from 'express';
 import pino from 'pino';
 import QRCode from 'qrcode';
@@ -130,6 +129,7 @@ let attempt = 0;
 let paused = false;
 let reconnectTimer;
 let pairingInProgress = false;
+let connecting = false;
 let connectEpoch = 0;
 
 const discloudPairingInput = process.env.DISCLOUD_PAIR_NUMBER || '';
@@ -217,7 +217,7 @@ const handleGroup = createGroupHandler({
   folder,
   logger,
   env: process.env,
-  getOwner: () => ownerSaved,
+  getOwner: () => ownerSaved || defaultOwner,
   downloadMedia: msg => downloadMediaMessage(unwrapMediaMessage(msg), 'buffer', {}),
   restart: () => {
     if (shuttingDown) return;
@@ -470,7 +470,7 @@ app.get('/parear', (_req, res) => {
 });
 
 app.get('/health', (_req, res) =>
-  res.json({ ok: true, status, funcoes: paused ? 'pausadas' : 'ativas', prefixo: prefix, revisao: 'agenda-v13' })
+  res.json({ ok: true, status, funcoes: paused ? 'pausadas' : 'ativas', prefixo: prefix, revisao: 'agenda-v14' })
 );
 
 app.get('/admin/owner', protect, (_req, res) => {
@@ -642,6 +642,7 @@ app.post('/admin/pair-reset', protect, (_req, res) => {
   try {
     prepareNewAuthFolder();
     connectEpoch++;
+    connecting = false;
     const current = sock;
     sock = null;
     qr = null;
@@ -664,26 +665,32 @@ app.post('/admin/pair-reset', protect, (_req, res) => {
   }
 });
 
-app.listen(port, '0.0.0.0', () => logger.info({ port }, 'ZUMY HTTP iniciado'));
+const server = app.listen(port, '0.0.0.0', () => logger.info({ port }, 'ZUMY HTTP iniciado'));
 
 function scheduleReconnect() {
-  if (reconnectTimer) return;
+  if (shuttingDown || reconnectTimer) return;
   const exp = Math.min(attempt, 4);
   attempt = Math.min(attempt + 1, 6);
   const delay = Math.min(30000, 2000 * 2 ** exp);
   reconnectTimer = setTimeout(() => {
     reconnectTimer = undefined;
-    if (!sock && status !== 'conectado') void startConnection();
+    if (!shuttingDown && !connecting && !sock && status !== 'conectado') void startConnection();
   }, delay);
 }
 
 async function startConnection() {
+  if (shuttingDown || connecting) return;
+  connecting = true;
   try {
     await connect();
   } catch (error) {
-    status = 'aguardando_reconexao';
-    logger.error({ err: error }, 'Falha ao iniciar ligação WhatsApp');
-    scheduleReconnect();
+    if (!shuttingDown) {
+      status = 'aguardando_reconexao';
+      logger.error({ err: error }, 'Falha ao iniciar ligação WhatsApp');
+      scheduleReconnect();
+    }
+  } finally {
+    connecting = false;
   }
 }
 
@@ -710,7 +717,7 @@ async function connect() {
   const epoch = ++connectEpoch;
   status = 'conectando';
   const { state, saveCreds } = await useMultiFileAuthState(activeAuthFolder());
-  if (epoch !== connectEpoch) return;
+  if (epoch !== connectEpoch || shuttingDown) return;
 
   let version;
   try {
@@ -726,7 +733,7 @@ async function connect() {
   } catch {
     logger.warn('Não foi possível consultar a versão atual do WhatsApp Web');
   }
-  if (epoch !== connectEpoch) return;
+  if (epoch !== connectEpoch || shuttingDown) return;
 
   logger.info({ version: version?.join('.') ?? 'padrão do Baileys' }, 'Versão WhatsApp Web da ZUMY');
 
@@ -738,7 +745,7 @@ async function connect() {
     markOnlineOnConnect: false,
     syncFullHistory: false,
   });
-  if (epoch !== connectEpoch) {
+  if (epoch !== connectEpoch || shuttingDown) {
     try {
       current.end(new Error('Ligação obsoleta'));
     } catch {}
@@ -747,7 +754,7 @@ async function connect() {
   sock = current;
 
   const connectWatchdog = setTimeout(() => {
-    if (epoch !== connectEpoch || current !== sock || status !== 'conectando') return;
+    if (epoch !== connectEpoch || current !== sock || status !== 'conectando' || shuttingDown) return;
     logger.warn('A ligação demorou mais de 75 segundos; a tentar novamente com a sessão guardada');
     sock = null;
     qr = null;
@@ -789,6 +796,7 @@ async function connect() {
       qr = null;
       const code = lastDisconnect?.error?.output?.statusCode;
       logger.warn({ code }, 'Ligação WhatsApp encerrada');
+      if (shuttingDown) return;
       if (code === DisconnectReason.loggedOut) {
         status = 'sessao_expirada';
         if (discloudPairingEnabled && !discloudPairingRequested && !discloudPairingReset) {
@@ -905,7 +913,7 @@ let communityRunning = false;
 let communityBackoffUntil = 0;
 let communityFailStreak = 0;
 const communityTimer = setInterval(async () => {
-  if (communityRunning || paused || status !== 'conectado' || !sock?.user) return;
+  if (shuttingDown || communityRunning || paused || status !== 'conectado' || !sock?.user) return;
   if (Date.now() < communityBackoffUntil) return;
   communityRunning = true;
   try {
@@ -934,7 +942,7 @@ communityTimer.unref();
 
 let agendaRunning = false;
 const agendaTimer = setInterval(async () => {
-  if (agendaRunning || paused || status !== 'conectado' || !sock?.user) return;
+  if (shuttingDown || agendaRunning || paused || status !== 'conectado' || !sock?.user) return;
   agendaRunning = true;
   try {
     await handleGroup.runAgenda(sock);
@@ -945,5 +953,23 @@ const agendaTimer = setInterval(async () => {
   }
 }, 20000);
 agendaTimer.unref();
+
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info({ signal }, 'Encerrando ZUMY com segurança');
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = undefined;
+  clearInterval(communityTimer);
+  clearInterval(agendaTimer);
+  try {
+    sock?.end(new Error(`Encerrado por ${signal}`));
+  } catch {}
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1500).unref();
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
 
 void startConnection();
