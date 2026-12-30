@@ -45,4 +45,34 @@ if [ ! -f "$ENTRY" ]; then
 fi
 
 echo "[ZUMY] Conectando ao WhatsApp ($ENTRY)"
+
+# Colapsa apenas o flood repetitivo do libsignal no stderr (1 aviso por janela de 60s),
+# preservando stdout e demais erros/stack traces reais.
+if command -v awk >/dev/null 2>&1; then
+  exec node "$ENTRY" 2> >(
+    awk '
+      BEGIN { suppressed = 0; last_warn = 0; in_block = 0 }
+      /Failed to decrypt message with any known session\.\.\./ {
+        in_block = 1; suppressed++; next
+      }
+      /Session error:MessageCounterError: Key used already or never filled/ {
+        in_block = 1; next
+      }
+      in_block && /^[[:space:]]+(at |<anonymous>)/ {
+        next
+      }
+      {
+        in_block = 0
+        now = systime()
+        if (suppressed > 0 && (now - last_warn >= 60)) {
+          printf "[ZUMY] %d falhas transitórias de sessão Signal suprimidas nos últimos 60s\n", suppressed > "/dev/stderr"
+          suppressed = 0
+          last_warn = now
+        }
+        print $0 > "/dev/stderr"
+      }
+    '
+  )
+fi
+
 exec node "$ENTRY"
