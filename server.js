@@ -18,7 +18,6 @@ const app = express();
 app.use(express.json({ limit: '16kb' }));
 
 const port = Number(process.env.PORT || 3000);
-const folder = process.env.SESSION_DIR || './session';
 mkdirSync(folder, { recursive: true });
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
