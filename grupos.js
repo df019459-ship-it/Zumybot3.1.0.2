@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as originalMenu from './menu.js';
 import { createGames } from './jogos.js';
@@ -93,14 +93,23 @@ function readSettings(folder) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
+  let writeQueue = Promise.resolve();
   return {
     get: jid => data[jid] || {},
     ids: () => Object.keys(data),
     save(jid, settings) {
       const next = { ...data, [jid]: settings };
-      writeFileSync(path + '.tmp', JSON.stringify(next), { mode: 0o600 });
-      renameSync(path + '.tmp', path);
       data = next;
+      const tmpPath = path + '.tmp.' + process.pid + '.' + Date.now();
+      writeQueue = writeQueue.then(() => {
+        try {
+          writeFileSync(tmpPath, JSON.stringify(next), { mode: 0o600 });
+          renameSync(tmpPath, path);
+        } finally {
+          try { unlinkSync(tmpPath); } catch {}
+        }
+      });
+      return writeQueue;
     },
   };
 }
@@ -346,6 +355,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     async tick(sock, at = new Date()) {
       const { date, time } = horaAgenda(at);
       for (const jid of config.ids()) {
+        if (!groupJid(jid)) continue;
         const agenda = config.get(jid).agenda || {};
         for (const action of ['fechamento', 'abertura']) {
           const entry = agenda[action];
@@ -355,7 +365,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
             const current = config.get(jid);
             const saved = current.agenda?.[action];
             if (!saved || saved.time !== time) continue;
-            config.save(jid, { ...current, agenda: { ...current.agenda, [action]: { ...saved, last: date } } });
+            await config.save(jid, { ...current, agenda: { ...current.agenda, [action]: { ...saved, last: date } } });
             const text = saved.message || (action === 'fechamento'
               ? '🔒 O grupo foi fechado no horário programado.' : '🔓 O grupo foi aberto no horário programado.');
             await sock.sendMessage(jid, { text });
@@ -365,7 +375,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
               const current = config.get(jid);
               const saved = current.agenda?.[action];
               if (saved && saved.time === time) {
-                config.save(jid, { ...current, agenda: { ...current.agenda, [action]: { ...saved, last: date } } });
+                await config.save(jid, { ...current, agenda: { ...current.agenda, [action]: { ...saved, last: date } } });
               }
             }
             logger.warn({ status, code: error.code, jid }, 'Falha na agenda diária do grupo');
@@ -389,17 +399,17 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       const other = action === 'abertura' ? 'fechamento' : 'abertura';
       if (time === agenda[other]?.time) return reply('Escolhe horários diferentes para abrir e fechar.');
       const off = ['off', '0'].includes(time);
-      update({ agenda: { ...agenda, [action]: { ...previous, time: off ? '' : time,
+      await update({ agenda: { ...agenda, [action]: { ...previous, time: off ? '' : time,
         message: input[3]?.trim() || previous.message, last: previous.time === time ? previous.last : undefined } } });
       return reply(off ? 'Agendamento de ' + action + ' cancelado.' :
         'Agendamento diário guardado: ' + action + ' às ' + time + '. O bot precisa de estar ligado e ser admin.');
     },
-    mensagem({ arg, settings, update, reply }) {
+    async mensagem({ arg, settings, update, reply }) {
       const input = /^(abertura|fechamento)\s+([\s\S]+)$/i.exec(arg.trim());
       if (!input || input[2].length > 500) return reply('Usa !mensagem abertura Bom dia, pessoal! ou !mensagem fechamento Boa noite!');
       const action = input[1].toLowerCase();
       const agenda = settings.agenda || {};
-      update({ agenda: { ...agenda, [action]: { ...agenda[action], message: input[2].trim() } } });
+      await update({ agenda: { ...agenda, [action]: { ...agenda[action], message: input[2].trim() } } });
       return reply('Mensagem de ' + action + ' guardada.');
     },
   };
@@ -423,11 +433,11 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
 
   const security = Object.fromEntries(Object.entries(flags).map(([name, description]) => [
     name,
-    ({ arg, jid, reply, settings }) => {
+    async ({ arg, jid, reply, settings }) => {
       const action = ({ '1': 'on', '0': 'off' })[arg.toLowerCase()] || arg.toLowerCase();
       if (action === 'status') return reply('!' + name + ': ' + (settings[name] ? 'on' : 'off') + '\n' + description);
       if (!['on', 'off'].includes(action)) return reply('Usa ' + prefix + name + ' on, off ou status.\n' + description);
-      config.save(jid, { ...settings, [name]: action === 'on' });
+      await config.save(jid, { ...settings, [name]: action === 'on' });
       return reply('!' + name + ' ' + action + '\n' + description);
     },
   ]));
@@ -527,12 +537,12 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     sticker: context => handlers.fig(context),
     ...ownerActions(restart),
     configurar: ({ reply, settings, ownerLabel }) => reply(menu('configuracao', { nickname: settings.nickname, ownerLabel })),
-    vozzumy: ({ arg, settings, update, reply }) => {
+    vozzumy: async ({ arg, settings, update, reply }) => {
       const estilo = arg.toLowerCase();
       const opcoes = Object.keys(estilosVoz).join(', ');
       if (!estilo) return reply('Voz da Zumy: ' + (settings.voiceStyle || 'anime') + '. Opções: ' + opcoes + '. Exemplo: !vozzumy doce');
       if (!Object.hasOwn(estilosVoz, estilo)) return reply('Voz inválida. Usa !vozzumy anime, !vozzumy doce, !vozzumy calma ou !vozzumy grave.');
-      update({ voiceStyle: estilo });
+      await update({ voiceStyle: estilo });
       return reply('Voz da Zumy alterada para ' + estilo + '. Escreve “Zumy, tudo bem?” para testar.');
     },
     testarvoz: context => responderVoz.testar(context.voz),
@@ -549,11 +559,8 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     },
     ...groupSettings.commands,
     ...community.commands,
-    ...rank,
-    rankgay: generalRank('Top Gay', '🏳️‍🌈'),
-    ranklesbica: generalRank('Top Lésbica', '🩷'),
     marcar: groupActionHandlers.marcar,
-    automarcar: ({ arg, settings, update, reply }) => {
+    automarcar: async ({ arg, settings, update, reply }) => {
       const parts = arg.trim().split(/\s+/);
       const mode = (parts[0] || '').toLowerCase();
       if (!['on', 'off', '1', '0', 'status'].includes(mode)) {
@@ -569,7 +576,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       const nextMinutes = Number.isFinite(minutes) && minutes >= 30
         ? Math.min(1440, minutes)
         : (settings.autoMarkMinutes || 180);
-      update({ autoMark: enabled, autoMarkMinutes: nextMinutes });
+      await update({ autoMark: enabled, autoMarkMinutes: nextMinutes });
       return reply(
         enabled
           ? `✅ Marcação automática ativada a cada ${nextMinutes} min.`
@@ -582,16 +589,16 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     p: context => handlers.play(context),
     programar: agendaDiaria.programar,
     mensagem: agendaDiaria.mensagem,
-    antifanta: ({ arg, settings, update, reply }) => {
-      if (!['0','1'].includes(arg)) return reply('Antifanta: ' + (settings.antifanta === false ? '0' : '1') + '. Usa !antifanta 1 ou !antifanta 0.');
-      update({ antifanta: arg === '1' });
+    antifanta: async ({ arg, settings, update, reply }) => {
+      if (!['0', '1'].includes(arg)) return reply('Antifanta: ' + (settings.antifanta === false ? '0' : '1') + '. Usa !antifanta 1 ou !antifanta 0.');
+      await update({ antifanta: arg === '1' });
       return reply(arg === '1'
         ? 'Lembretes de inatividade permitidos. Ativa !sync para registar atividade.'
         : 'Lembretes de inatividade desativados.');
     },
     reacoes: async ({ arg, settings, update, sock, jid, quotedKey, reply }) => {
       if (arg === '1' || arg === '0') {
-        update({ reactCommands: arg === '1' });
+        await update({ reactCommands: arg === '1' });
         return reply(arg === '1' ? 'Reações aos comandos ativadas.' : 'Reações aos comandos desativadas.');
       }
       if (quotedKey && /^(?:\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)$/u.test(arg)) {
@@ -953,7 +960,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     } finally {
       broadcasting = false;
     }
-  };
+  }
   const baseCommunityTick = community.tick;
   const tickBackoff = new Map();
   let communityTickRunning = false;
@@ -1034,7 +1041,8 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
         }
         return;
       }
-      throw error;
+      logger.warn({ err: error?.message }, 'Falha no tick da comunidade');
+      return;
     } finally {
       communityTickRunning = false;
     }
