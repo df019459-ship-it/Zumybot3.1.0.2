@@ -2,7 +2,7 @@ export function createIntegrations({ downloadMedia, logger = console, env = proc
   void downloadMedia;
 
   const apiKey = String(
-    env.GEMINI_API_KEY || env.GOOGLE_API_KEY || env.GEMINI_KEY=AQ.Ab8RN6JKjTsd3LzhDoS2n_ILU0-JEayx9A0hXQNvjfQKpJdJ0Q || ''
+    env.GEMINI_API_KEY || env.GOOGLE_API_KEY || env.GEMINI_KEY || ''
   ).trim();
   const model = String(env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
 
@@ -34,7 +34,9 @@ export function createIntegrations({ downloadMedia, logger = console, env = proc
     if (!prompt) {
       return reply('Usa !ia <pergunta> para falar com a Zumy.');
     }
-    if (!apiKey)
+    if (!apiKey) {
+      logger.warn('GEMINI_API_KEY ausente em integracoes.js');
+      return reply('IA temporariamente sem chave configurada neste ambiente. Tenta novamente mais tarde.');
     }
     try {
       const answer = await askGemini(prompt);
