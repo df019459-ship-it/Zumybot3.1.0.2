@@ -57,11 +57,40 @@ const MARK_THEMES = [
   (title, n) => `🔥 *Atenção Máxima — ${title}* (${n})\n`,
 ];
 let themeCursor = 0;
+let markRound = 0;
+
+const MEMBER_TEMPLATES = [
+  (tag, i) => `${i + 1}. ${tag} — bora aparecer no chat!`,
+  (tag, i) => `${i + 1}. ${tag} — radar ativado, dá um oi!`,
+  (tag, i) => `${i + 1}. ${tag} — chamado direto pra você!`,
+  (tag, i) => `${i + 1}. ${tag} — sem sumir da tropa!`,
+  (tag, i) => `${i + 1}. ${tag} — cadê você no grupo?`,
+  (tag, i) => `${i + 1}. ${tag} — sinal da Zumy chegou!`,
+  (tag, i) => `${i + 1}. ${tag} — passa aqui e deixa seu salve!`,
+  (tag, i) => `${i + 1}. ${tag} — convocação oficial do grupo!`,
+];
 
 function nextMarkHeader(title, count) {
   const fn = MARK_THEMES[themeCursor % MARK_THEMES.length];
   themeCursor += 1;
   return fn(title, count);
+}
+
+function buildMemberLines(members, round = markRound) {
+  const shift = randomInt(MEMBER_TEMPLATES.length) + round;
+  return members.map((id, i) => {
+    const tag = '@' + normalizeJid(id).split('@')[0];
+    const idx = (i + shift + randomInt(MEMBER_TEMPLATES.length)) % MEMBER_TEMPLATES.length;
+    return MEMBER_TEMPLATES[idx](tag, i);
+  });
+}
+
+function formatMentionMessage(title, customNote, members) {
+  markRound += 1;
+  const header = nextMarkHeader(title, members.length);
+  const note = customNote ? `${customNote}\n` : '';
+  const lines = buildMemberLines(members, markRound).join('\n');
+  return `${header}${note}\n${lines}`;
 }
 
 function isForbiddenLike(error) {
@@ -235,9 +264,12 @@ function groupActions() {
     grupo: setGroup(),
     abrirgp: setGroup('a'),
     fechargp: setGroup('f'),
-    marcar: ({ arg, members, meta, mention }) => {
-      const header = nextMarkHeader(meta?.subject || 'Marcação', members.length);
-      return mention(header + (arg || 'Atenção, pessoal!') + '\n', members);
+    marcar: ({ arg, members, meta, send }) => {
+      if (!members.length) return send({ text: 'Não há membros para marcar.' });
+      return send({
+        text: formatMentionMessage(meta?.subject || 'Marcação', arg?.trim() || 'Atenção, pessoal!', members),
+        mentions: members,
+      });
     },
     linkgp: async ({ sock, jid, meta, reply, send }) => {
       let codigo;
@@ -872,10 +904,9 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     }
     const members = participants.filter(member => member !== bot && member.id).map(member => member.id);
     if (!command && settings.atodos && isAdmin && /^@all(?:\s|$)/i.test(text)) {
-      const header = nextMarkHeader(meta?.subject || 'Todos', members.length);
       const body = text.slice(4).trim() || 'Atenção, pessoal!';
       return send({
-        text: header + body + '\n' + members.map(id => '@' + normalizeJid(id).split('@')[0]).join(' '),
+        text: formatMentionMessage(meta?.subject || 'Todos', body, members),
         mentions: members,
       });
     }
@@ -1009,12 +1040,9 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
           .filter(id => id && !botIds.includes(normalizeJid(id)));
         if (!members.length) continue;
 
-        const header = nextMarkHeader(meta.subject || 'Grupo', members.length);
         const body = settings.autoMarkText || 'Passando para manter o grupo ativo!';
-        const mentionsText = members.map(id => '@' + normalizeJid(id).split('@')[0]).join(' ');
-
         await sock.sendMessage(jid, {
-          text: `${header}${body}\n${mentionsText}`,
+          text: formatMentionMessage(meta.subject || 'Grupo', body, members),
           mentions: members,
         });
         lastAutoMark.set(jid, now);
