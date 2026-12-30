@@ -474,21 +474,21 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     if (name === 'level') {
       return [name, ({ jid, actor, reply }) => {
         const u = economy.ensureUser?.(jid, actor);
-        if (!u) return reply('Ainda não há dados de nível para este usuário.');
+        if (!u) return reply('Ainda não há dados de nível para este utilizador.');
         return reply(`📊 *${u.name}*\nNível: ${u.level}\nPatente: ${patentForLevel(u.level)}\nXP: ${u.xp}\nMoedas: 🪙 ${u.coins}`);
       }];
     }
     if (name === 'moedas') {
       return [name, ({ jid, actor, reply }) => {
         const u = economy.ensureUser?.(jid, actor);
-        if (!u) return reply('Ainda não há dados de moedas para este usuário.');
+        if (!u) return reply('Ainda não há dados de moedas para este utilizador.');
         return reply(`🪙 *${u.name}* tem *${u.coins}* moedas (sequência diária: ${u.dailyStreak || 0}d).`);
       }];
     }
     if (name === 'patente') {
       return [name, ({ jid, actor, reply }) => {
         const u = economy.ensureUser?.(jid, actor);
-        if (!u) return reply('Ainda não há dados de patente para este usuário.');
+        if (!u) return reply('Ainda não há dados de patente para este utilizador.');
         return reply(`🎖️ *${u.name}* — Patente: *${patentForLevel(u.level)}* (Nível ${u.level}).`);
       }];
     }
