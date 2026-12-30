@@ -9,6 +9,7 @@ import { chamouZumy, criarVoz, estilosVoz } from './voz.js';
 import { createGroupSettings, extraAdmin, createCommunity, communityAdmin } from './config-grupo.js';
 import { createEconomy, patentForLevel } from './economia-patentes.js';
 import { createMediaCommands } from './midia-extra.js';
+import { createRentalManager } from './aluguel.js';
 
 let menuModule = originalMenu;
 try {
@@ -93,6 +94,53 @@ function formatMentionMessage(title, customNote, members) {
   return `${header}${note}\n${lines}`;
 }
 
+const RANK_THEMES = {
+  rankgay: {
+    label: 'Top Gay',
+    emojis: ['🏳️‍🌈', '🌈', '✨', '💅'],
+    lines: [
+      (tag, pct, i) => `${i + 1}. ${tag} — ${pct}% brilho liberado!`,
+      (tag, pct, i) => `${i + 1}. ${tag} — ${pct}% no radar arco-íris!`,
+      (tag, pct, i) => `${i + 1}. ${tag} — ${pct}% de presença garantida!`,
+    ],
+  },
+  ranklesbica: {
+    label: 'Top Lésbica',
+    emojis: ['🩷', '🏳️‍⚧️', '🌸', '✨'],
+    lines: [
+      (tag, pct, i) => `${i + 1}. ${tag} — ${pct}% no topo da lista!`,
+      (tag, pct, i) => `${i + 1}. ${tag} — ${pct}% de vibe marcante!`,
+      (tag, pct, i) => `${i + 1}. ${tag} — ${pct}% sorteada agora!`,
+    ],
+  },
+};
+
+function randomRank(key) {
+  return ({ members, mention, reply }) => {
+    const pool = Array.isArray(members) ? members.filter(Boolean) : [];
+    if (!pool.length) return reply('Não há membros suficientes para o sorteio.');
+
+    const theme = RANK_THEMES[key] || {
+      label: key,
+      emojis: ['🎲'],
+      lines: [(tag, pct, i) => `${i + 1}. ${tag} — ${pct}%`],
+    };
+
+    const picks = shuffle(pool).slice(0, Math.min(5, pool.length));
+    const emoji = pick(theme.emojis);
+    const offset = randomInt(theme.lines.length);
+
+    const lines = picks.map((id, i) => {
+      const tag = '@' + normalizeJid(id).split('@')[0];
+      const pct = randomInt(101);
+      const formatter = theme.lines[(i + offset) % theme.lines.length];
+      return formatter(tag, pct, i);
+    });
+
+    return mention(`${emoji} *${theme.label} (aleatório)*\n${lines.join('\n')}`, picks);
+  };
+}
+
 function isForbiddenLike(error) {
   const status = Number(error?.output?.statusCode ?? error?.data?.code ?? error?.status ?? error?.statusCode);
   if (status === 403) return true;
@@ -165,7 +213,9 @@ const flags = {
   zepv: 'Ativa ou desativa o modo/proteção ZEPV neste grupo.',
 };
 
-const ownerCommands = new Set(['ativar', 'reiniciar', 'bloquear', 'desbloquear', 'broadcast', 'grupos']);
+const ownerCommands = new Set([
+  'ativar', 'reiniciar', 'bloquear', 'desbloquear', 'broadcast', 'grupos', 'modoaluguel',
+]);
 const adminCommands = new Set([
   'b', 'ban', 'kick', 'd', 'promover', 'rebaixar', 'grupo', 'abrirgp', 'fechargp',
   'limpar', 'programar', 'mensagem', 'antifanta', 'reacoes', 'marcar', 'automarcar', 'linkgp', 'add', 'configurar', 'vozzumy', ...Object.keys(flags), ...extraAdmin, ...communityAdmin,
@@ -384,6 +434,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
   if (!/^\d{10,15}$/.test(defaultOwner.number)) throw new Error('OWNER_NUMBER deve conter DDI, DDD e número.');
   const config = readSettings(folder);
   const economy = createEconomy(folder, env.BOT_TIMEZONE || 'America/Maceio');
+  const rental = createRentalManager({ folder, timeZone: env.BOT_TIMEZONE || 'America/Maceio', logger });
   const mediaExtra = createMediaCommands({ downloadMedia, logger });
 
   const scheduleFmt = new Intl.DateTimeFormat('pt-BR', {
@@ -471,6 +522,9 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
 
   const declared = new Set(sections.flatMap(section => (section.commands || [])
     .filter(command => !command.startsWith('zoom ')).map(command => command.split(' ')[0])));
+  for (const extra of ['modoaluguel', 'aluguel', 'level', 'moedas', 'patente', 'ranklevel', 'rankgay', 'ranklesbica']) {
+    declared.add(extra);
+  }
   const groupSettings = createGroupSettings({ config, integrations, known: declared, logger });
   const community = createCommunity({ config, integrations, env, logger, downloadMedia, responderVoz });
   let nextSweep = 0;
@@ -486,44 +540,35 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     },
   ]));
 
-  const generalRank = (label, emoji) => ({ members, mention, reply }) => {
-    if (!members.length) return reply('Não há membros suficientes para o sorteio.');
-    const picks = shuffle(members).slice(0, Math.min(5, members.length));
-    const lines = picks.map((id, i) => `${i + 1}. @${normalizeJid(id).split('@')[0]} — ${randomInt(101)}%`);
-    return mention(`${emoji} *${label} (geral)*\n${lines.join('\n')}`, picks);
+  const economyCommands = {
+    level: ({ jid, actor, reply }) => {
+      const u = economy.ensureUser?.(jid, actor);
+      if (!u) return reply('Ainda não há dados de nível para este utilizador.');
+      return reply(`📊 *${u.name}*\nNível: ${u.level}\nPatente: ${patentForLevel(u.level)}\nXP: ${u.xp}\nMoedas: 🪙 ${u.coins}`);
+    },
+    moedas: ({ jid, actor, reply }) => {
+      const u = economy.ensureUser?.(jid, actor);
+      if (!u) return reply('Ainda não há dados de moedas para este utilizador.');
+      return reply(`🪙 *${u.name}* tem *${u.coins}* moedas (sequência diária: ${u.dailyStreak || 0}d).`);
+    },
+    patente: ({ jid, actor, reply }) => {
+      const u = economy.ensureUser?.(jid, actor);
+      if (!u) return reply('Ainda não há dados de patente para este utilizador.');
+      return reply(`🎖️ *${u.name}* — Patente: *${patentForLevel(u.level)}* (Nível ${u.level}).`);
+    },
+    ranklevel: ({ jid, reply }) => {
+      const top = economy.topUsers?.(jid, 'level', 10) || [];
+      if (!top.length) return reply('Ainda não há interações registadas neste grupo.');
+      return reply('🏆 *Ranking de Nível & Patentes*\n' + top.map((u, i) => `${i + 1}. ${u.name} — Nv.${u.level} (${u.patent}) · 🪙 ${u.coins}`).join('\n'));
+    },
   };
 
   const rank = Object.fromEntries(rankings.map(name => {
-    if (name === 'rankgay') return [name, generalRank('Top Gay', '🏳️‍🌈')];
-    if (name === 'ranklesbica') return [name, generalRank('Top Lésbica', '🩷')];
-    if (name === 'ranklevel') {
-      return [name, ({ jid, reply }) => {
-        const top = economy.topUsers?.(jid, 'level', 10) || [];
-        if (!top.length) return reply('Ainda não há interações registadas neste grupo.');
-        return reply('🏆 *Ranking de Nível & Patentes*\n' + top.map((u, i) => `${i + 1}. ${u.name} — Nv.${u.level} (${u.patent}) · 🪙 ${u.coins}`).join('\n'));
-      }];
-    }
-    if (name === 'level') {
-      return [name, ({ jid, actor, reply }) => {
-        const u = economy.ensureUser?.(jid, actor);
-        if (!u) return reply('Ainda não há dados de nível para este utilizador.');
-        return reply(`📊 *${u.name}*\nNível: ${u.level}\nPatente: ${patentForLevel(u.level)}\nXP: ${u.xp}\nMoedas: 🪙 ${u.coins}`);
-      }];
-    }
-    if (name === 'moedas') {
-      return [name, ({ jid, actor, reply }) => {
-        const u = economy.ensureUser?.(jid, actor);
-        if (!u) return reply('Ainda não há dados de moedas para este utilizador.');
-        return reply(`🪙 *${u.name}* tem *${u.coins}* moedas (sequência diária: ${u.dailyStreak || 0}d).`);
-      }];
-    }
-    if (name === 'patente') {
-      return [name, ({ jid, actor, reply }) => {
-        const u = economy.ensureUser?.(jid, actor);
-        if (!u) return reply('Ainda não há dados de patente para este utilizador.');
-        return reply(`🎖️ *${u.name}* — Patente: *${patentForLevel(u.level)}* (Nível ${u.level}).`);
-      }];
-    }
+    if (name === 'rankgay' || name === 'ranklesbica') return [name, randomRank(name)];
+    if (name === 'ranklevel') return [name, economyCommands.ranklevel];
+    if (name === 'level') return [name, economyCommands.level];
+    if (name === 'moedas') return [name, economyCommands.moedas];
+    if (name === 'patente') return [name, economyCommands.patente];
     return [name, context => community.rank(context, name)];
   }));
 
@@ -554,7 +599,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
   const handlers = {
     ...basic,
     regras: ({ meta, reply }) => reply(meta?.desc || 'Este grupo não tem regras na descrição.'),
-    ...groupActionHandlers, ...security, ...rank, ...relation, ...games, ...jokeActions, ...integrations,
+    ...groupActionHandlers, ...security, ...rank, ...economyCommands, ...relation, ...games, ...jokeActions, ...integrations,
     figaudio: mediaExtra.figaudio,
     vervizu: async context => {
       if (typeof mediaExtra.vervizu === 'function') {
@@ -606,6 +651,8 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     },
     ...groupSettings.commands,
     ...community.commands,
+    rankgay: randomRank('rankgay'),
+    ranklesbica: randomRank('ranklesbica'),
     marcar: groupActionHandlers.marcar,
     automarcar: async ({ arg, settings, update, reply }) => {
       const parts = arg.trim().split(/\s+/);
@@ -629,6 +676,88 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
           ? `✅ Marcação automática ativada a cada ${nextMinutes} min.`
           : '⛔ Marcação automática desativada.'
       );
+    },
+    modoaluguel: async ({ arg, reply }) => {
+      const cmd = arg.trim().toLowerCase();
+      if (!cmd || cmd === 'status') {
+        return reply(`Modo aluguel: *${rental.isEnabled() ? 'ON' : 'OFF'}*\n\n${rental.tabelaPlanosTexto()}`);
+      }
+      if (!['on', 'off', '1', '0'].includes(cmd)) {
+        return reply('Usa !modoaluguel on | off | status');
+      }
+      const enabled = cmd === 'on' || cmd === '1';
+      await rental.setEnabled(enabled);
+      return reply(enabled ? '✅ Modo aluguel ativado.' : '⛔ Modo aluguel desativado.');
+    },
+    aluguel: async ({ arg, jid, meta, actor, ownerJid, isOwner, reply }) => {
+      const parts = arg.trim().split(/\s+/).filter(Boolean);
+      const sub = (parts[0] || 'planos').toLowerCase();
+      const days = Number(parts.find(p => ['15', '30', '60', '90'].includes(p)));
+      const targetJid = parts.find(p => p.endsWith('@g.us')) || jid;
+      const subject = targetJid === jid ? meta?.subject : undefined;
+
+      if (sub === 'planos') return reply(rental.tabelaPlanosTexto());
+      if (sub === 'status') {
+        const rec = rental.getGroup(targetJid);
+        if (!rec) return reply(`Grupo sem aluguel ativo.\n\n${rental.tabelaPlanosTexto()}`);
+        return reply(
+          `📌 *Aluguel do Grupo*\nGrupo: ${rec.subject || targetJid}\nPlano: ${rec.planDays || '-'} dias${rec.planPrice ? ` (R$ ${rec.planPrice},00)` : ''}\nStatus: ${rec.status}\nVencimento: ${rental.formatarVencimento(rec.expiresAt)}`
+        );
+      }
+      if (['pix', 'gerarpix', 'renovar', 'renovacao', 'alterar', 'alteracao', 'mudar'].includes(sub)) {
+        if (!days) {
+          return reply(`Selecione o plano (15, 30, 60 ou 90 dias).\nExemplo: *!aluguel ${sub} 30*\n\n${rental.tabelaPlanosTexto()}`);
+        }
+        const action =
+          ['renovar', 'renovacao'].includes(sub) ? 'renovacao'
+          : ['alterar', 'alteracao', 'mudar'].includes(sub) ? 'alteracao'
+          : 'novo';
+        await rental.requestPix({ jid: targetJid, action, days, subject, requestedBy: actor });
+        return reply(rental.gerarMensagemPix({ action, days, subject }));
+      }
+      if (['cancelar', 'cancelamento'].includes(sub)) {
+        if (isOwner && parts.includes('confirmar')) {
+          const rec = await rental.setStatus(targetJid, 'cancelled');
+          return reply(rec ? '⛔ Aluguel cancelado pelo dono.' : 'Grupo não encontrado.');
+        }
+        const rec = rental.getGroup(targetJid);
+        if (!rec) return reply('Este grupo não possui um aluguel ativo para cancelar.');
+        await rental.setStatus(targetJid, 'cancel_requested');
+        return reply(
+          `⚠️ Solicitação de cancelamento registrada para *${rec.subject || targetJid}*.\n` +
+          `Chame o proprietário para confirmar:\n` +
+          `👤 *${rental.OWNER_NAME}* (${rental.OWNER_PHONE_DISPLAY})\n` +
+          `💬 ${rental.OWNER_WA_LINK}`
+        );
+      }
+      if (!isOwner) return reply('Ação exclusiva do dono do ZUMY.');
+      if (sub === 'listar') {
+        const all = rental.listGroups();
+        if (!all.length) return reply('Nenhum grupo cadastrado no aluguel.');
+        return reply('📋 *Grupos no Aluguel*\n' + all.map((g, i) =>
+          `${i + 1}. ${g.subject || g.jid} — ${g.planDays || '-'}d (${g.status}) · ${rental.formatarVencimento(g.expiresAt)}`
+        ).join('\n'));
+      }
+      if (sub === 'ativar' || sub === 'confirmar') {
+        const chosenDays = days || rental.getGroup(targetJid)?.pendingPlanDays;
+        const rec = await rental.activatePlan({ jid: targetJid, days: chosenDays, subject, ownerJid });
+        if (!rec) return reply('Informe o plano (15, 30, 60 ou 90). Ex: !aluguel ativar 30');
+        return reply(`✅ Aluguel ativado!\nPlano: ${rec.planDays} dias (R$ ${rec.planPrice},00)\nVencimento: ${rental.formatarVencimento(rec.expiresAt)}`);
+      }
+      if (sub === 'trocar') {
+        const rec = await rental.changePlan({ jid: targetJid, days, subject, ownerJid });
+        if (!rec) return reply('Informe o novo plano (15, 30, 60 ou 90). Ex: !aluguel trocar 60');
+        return reply(`🔄 Plano alterado para *${rec.planDays} dias (R$ ${rec.planPrice},00)*.\nVencimento mantido: ${rental.formatarVencimento(rec.expiresAt)}`);
+      }
+      if (sub === 'suspender') {
+        const rec = await rental.setStatus(targetJid, 'suspended');
+        return reply(rec ? '⛔ Aluguel suspenso.' : 'Grupo não encontrado.');
+      }
+      if (sub === 'remover') {
+        const ok = await rental.removeGroup(targetJid);
+        return reply(ok ? '🗑️ Registro de aluguel removido.' : 'Grupo não encontrado.');
+      }
+      return reply(rental.tabelaPlanosTexto());
     },
     play: ({ arg, reply, send }) => playYoutube(arg,
       texto => reply(texto, { narrar: false }),
@@ -918,6 +1047,17 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
             url.origin === env.MUSIC_AUDIO_ORIGIN.replace(/\/$/, '')))) {
         return integrations.play({ arg: text, reply, send });
       }
+    }
+    const rentalCheck = rental.checkGroup(jid);
+    const isRentalManage = ['modoaluguel', 'aluguel'].includes(command);
+    if (!rentalCheck.allowed && !isRentalManage && knownCommand) {
+      const motivo =
+        rentalCheck.reason === 'expired'
+          ? '⏳ O aluguel deste grupo venceu.'
+          : rentalCheck.reason === 'suspended' || rentalCheck.reason === 'cancelled'
+            ? '⛔ O aluguel deste grupo está suspenso/cancelado.'
+            : '🔒 Este grupo ainda não tem aluguel ativo.';
+      return reply(`${motivo}\n\n${rental.tabelaPlanosTexto()}`);
     }
     if (usaPrefixo && !knownCommand) {
       const exemplos = {
