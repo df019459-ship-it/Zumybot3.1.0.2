@@ -18,7 +18,16 @@ try {
   }
 } catch {}
 
-const { botName, categoryCommands, menu, normalizeCommand, ownerName, ownerNumber, prefix, sections } = menuModule;
+const {
+  botName = 'ZUMY',
+  categoryCommands = [],
+  menu,
+  normalizeCommand = v => String(v || '').trim().toLowerCase(),
+  ownerName = 'Dono',
+  ownerNumber = '',
+  prefix = '!',
+  sections = [],
+} = menuModule;
 
 const pick = values => values[randomInt(values.length)];
 const shuffle = values => {
@@ -63,7 +72,7 @@ function isForbiddenLike(error) {
 }
 
 export function identidadePrivada(ids) {
-  const identificadores = ids.filter(Boolean).map(normalizeJid);
+  const identificadores = (ids || []).filter(Boolean).map(normalizeJid);
   const telefone = identificadores.find(id => /^\d{10,15}@s\.whatsapp\.net$/.test(id));
   const lid = identificadores.find(id => /^\d+@lid$/.test(id));
   const linhas = ['🔑 A tua identidade no ZUMY'];
@@ -85,7 +94,7 @@ function contentOf(message) {
 }
 
 function readSettings(folder) {
-  if (!folder) return { get: () => ({}), save: () => {}, ids: () => [] };
+  if (!folder) return { get: () => ({}), save: () => Promise.resolve(), ids: () => [] };
   const path = join(folder, 'zumy-grupos.json');
   let data = {};
   try {
@@ -101,14 +110,16 @@ function readSettings(folder) {
       const next = { ...data, [jid]: settings };
       data = next;
       const tmpPath = path + '.tmp.' + process.pid + '.' + Date.now();
-      writeQueue = writeQueue.then(() => {
-        try {
-          writeFileSync(tmpPath, JSON.stringify(next), { mode: 0o600 });
-          renameSync(tmpPath, path);
-        } finally {
-          try { unlinkSync(tmpPath); } catch {}
-        }
-      });
+      writeQueue = writeQueue
+        .catch(() => {})
+        .then(() => {
+          try {
+            writeFileSync(tmpPath, JSON.stringify(next), { mode: 0o600 });
+            renameSync(tmpPath, path);
+          } finally {
+            try { unlinkSync(tmpPath); } catch {}
+          }
+        });
       return writeQueue;
     },
   };
@@ -132,11 +143,11 @@ const adminCommands = new Set([
 ]);
 
 const basic = {
-  menu: ({ arg, menuInfo, reply }) => reply(menu(arg, menuInfo)),
+  menu: ({ arg, menuInfo, reply }) => reply(typeof menu === 'function' ? menu(arg, menuInfo) : 'Menu indisponível.'),
   menu560: ({ menuInfo, reply }) => reply(
-    Array.isArray(categoryCommands) && categoryCommands.includes('megarankings')
-      ? menu('completo', menuInfo)
-      : menu('', menuInfo)
+    typeof menu === 'function'
+      ? (Array.isArray(categoryCommands) && categoryCommands.includes('megarankings') ? menu('completo', menuInfo) : menu('', menuInfo))
+      : 'Menu indisponível.'
   ),
   ajuda: ({ reply }) => reply('Usa !menu para ver os atalhos. Exemplos: !jogos, !musicas e !administracao.\n!menu completo lista tudo.\nResponde a uma mensagem ou marca alguém quando o comando pedir.'),
   dono: ({ reply, ownerLabel }) => reply('👑 Responsável pelo ZUMY: ' + ownerLabel + '\nPara ver os administradores deste grupo, usa !admins.'),
@@ -190,7 +201,7 @@ function groupActions() {
     if (!target) return reply('Marca alguém ou responde à mensagem da pessoa.');
     const result = await sock.groupParticipantsUpdate(jid, [target], action);
     if (action !== 'remove' || Number(result?.[0]?.status) !== 200) return describeParticipantResult(result, reply);
-    update({ banHistory: [...(settings.banHistory || []).slice(-49), { id: target, at: Date.now() }] });
+    await update({ banHistory: [...(settings.banHistory || []).slice(-49), { id: target, at: Date.now() }] });
     const legenda = (settings.bemvindo2 ? settings.goodbyeText2 || settings.goodbyeText
       : settings.goodbyeText || settings.goodbyeText2) || '{usuario} foi removido do grupo.';
     const nome = targetMember?.name || targetMember?.notify || 'O participante';
@@ -416,16 +427,16 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
   const recent = new Map();
   let broadcasting = false;
   const lastCommand = new Map();
-  const lastAutoMark = new Map();
   const games = createGames();
   const integrations = createIntegrations({ downloadMedia, logger, env });
-  const playYoutube = criarPlay(env, fetch, prefix + 'play');
+  const fetchFn = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined;
+  const playYoutube = criarPlay(env, fetchFn, prefix + 'play');
   const responderVoz = criarVoz({
     env, logger, gerar: generateVoice,
     perguntar: arg => integrations.ia({ arg, reply: resposta => resposta }, 'ia'),
   });
 
-  const declared = new Set(sections.flatMap(section => section.commands
+  const declared = new Set(sections.flatMap(section => (section.commands || [])
     .filter(command => !command.startsWith('zoom ')).map(command => command.split(' ')[0])));
   const groupSettings = createGroupSettings({ config, integrations, known: declared, logger });
   const community = createCommunity({ config, integrations, env, logger, downloadMedia, responderVoz });
@@ -506,7 +517,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
   const groupActionHandlers = groupActions();
   const handlers = {
     ...basic,
-    regras: ({ meta, reply }) => reply(meta.desc || 'Este grupo não tem regras na descrição.'),
+    regras: ({ meta, reply }) => reply(meta?.desc || 'Este grupo não tem regras na descrição.'),
     ...groupActionHandlers, ...security, ...rank, ...relation, ...games, ...jokeActions, ...integrations,
     figaudio: mediaExtra.figaudio,
     vervizu: async context => {
@@ -601,7 +612,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
         await update({ reactCommands: arg === '1' });
         return reply(arg === '1' ? 'Reações aos comandos ativadas.' : 'Reações aos comandos desativadas.');
       }
-      if (quotedKey && /^(?:\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)$/u.test(arg)) {
+      if (quotedKey && arg && [...arg].length <= 4) {
         return sock.sendMessage(jid, { react: { text: arg, key: quotedKey } });
       }
       return reply('Reações automáticas: ' + (settings.reactCommands ? '1' : '0') +
@@ -707,6 +718,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
 
   const outgoing = new Map();
   const pendingReplies = new Set();
+  const lastAutoMark = new Map();
 
   async function handleGroup(sock, msg) {
     const jid = msg.key?.remoteJid;
@@ -808,7 +820,13 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     const botIds = [sock.user?.id, sock.user?.lid, sock.user?.phoneNumber,
       sock.authState?.creds?.me?.id, sock.authState?.creds?.me?.lid].filter(Boolean).map(normalizeJid);
     const ids = msg.key.fromMe ? botIds : [msg.key.participant, msg.key.participantAlt].filter(Boolean).map(normalizeJid);
-    const meta = await sock.groupMetadata(jid);
+    let meta;
+    try {
+      meta = await sock.groupMetadata(jid);
+    } catch (error) {
+      logger.warn({ jid, err: error?.message }, 'Falha ao ler metadados do grupo');
+      return;
+    }
     const participants = meta.participants || [];
     const mapper = sock.signalRepository?.lidMapping;
     async function aliasesFor(identifiers) {
@@ -828,7 +846,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     const sender = findMember(ids) || findMember(await aliasesFor(ids));
     const actor = sender?.id || ids[0];
     if (!msg.key.fromMe && actor) {
-      economy.recordInteraction(jid, actor, msg.pushName, knownCommand ? 2 : 1);
+      try { economy.recordInteraction(jid, actor, msg.pushName, knownCommand ? 2 : 1); } catch {}
     }
     let senderIds = [...new Set([...ids, ...identity(sender)])];
     if (command === 'meuid' || (ownerCommands.has(command) && !senderIds.includes(ownerJid))) {
