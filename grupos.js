@@ -202,6 +202,83 @@ function readSettings(folder) {
   };
 }
 
+function createAIRequester({ env, logger, fetchFn }) {
+  const instructionDefault =
+    'Você é a ZUMY, assistente amigável de grupos de namoro e amizade no WhatsApp. Responda em português brasileiro, curto e natural.';
+
+  async function callGemini(promptText, instruction) {
+    const apiKey = (env.GEMINI_API_KEY || '').trim();
+    if (!apiKey || !fetchFn) return null;
+    const model = (env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+    try {
+      const res = await fetchFn(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: instruction }] },
+            contents: [{ role: 'user', parts: [{ text: String(promptText || '').slice(0, 3000) }] }],
+            generationConfig: { maxOutputTokens: 600, temperature: 0.7 },
+          }),
+          signal: AbortSignal.timeout(20000),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        logger?.warn?.({ status: res.status, message: data?.error?.message || 'erro' }, '[ZUMY GEMINI]');
+        return null;
+      }
+      const answer = (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim();
+      return answer ? answer.slice(0, 4000) : null;
+    } catch (err) {
+      logger?.warn?.({ err: err?.message || err }, '[ZUMY GEMINI FETCH]');
+      return null;
+    }
+  }
+
+  async function callGroq(promptText, instruction) {
+    const groqKey = (env.GROQ_API_KEY || '').trim();
+    if (!groqKey || !fetchFn) return null;
+    const model = (env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim();
+    try {
+      const res = await fetchFn('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: instruction },
+            { role: 'user', content: String(promptText || '').slice(0, 3000) },
+          ],
+          max_tokens: 600,
+          temperature: 0.7,
+        }),
+        signal: AbortSignal.timeout(20000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        logger?.warn?.({ status: res.status, message: data?.error?.message || 'erro' }, '[ZUMY GROQ]');
+        return null;
+      }
+      const answer = data?.choices?.[0]?.message?.content?.trim();
+      return answer ? answer.slice(0, 4000) : null;
+    } catch (err) {
+      logger?.warn?.({ err: err?.message || err }, '[ZUMY GROQ FETCH]');
+      return null;
+    }
+  }
+
+  return async function askAI(promptText, instruction = instructionDefault) {
+    const text = String(promptText || '').trim();
+    if (!text) return null;
+    const preferGroq = (env.AI_PROVIDER || '').trim().toLowerCase() === 'groq';
+    return preferGroq
+      ? (await callGroq(text, instruction)) || (await callGemini(text, instruction))
+      : (await callGemini(text, instruction)) || (await callGroq(text, instruction));
+  };
+}
+
 const flags = {
   antilink: 'Links HTTP/HTTPS, www e convites de participantes comuns são apagados; o bot tenta remover o infrator.',
   antispam: 'Apaga repetições idênticas a partir da quarta mensagem em 10 segundos.',
@@ -425,7 +502,7 @@ function parseZoom(phrase = '') {
   return 'menu';
 }
 
-export function createGroupHandler({ folder, logger = console, downloadMedia, restart, activate, bulkDelete, env = process.env, generateVoice, getOwner } = {}) {
+export function createGroupHandler({ folder, logger = console, downloadMedia, restart, activate, bulkDelete, env = process.env, generateVoice, getOwner, askAI } = {}) {
   const defaultOwner = {
     number: String(env.OWNER_NUMBER || ownerNumber).replace(/\D/g, ''),
     name: env.OWNER_NAME || ownerName,
@@ -512,12 +589,18 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
   const lastCommand = new Map();
   const lastAutoMark = new Map();
   const games = createGames();
-  const integrations = createIntegrations({ downloadMedia, logger, env });
   const fetchFn = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined;
+  const aiRequester = typeof askAI === 'function' ? askAI : createAIRequester({ env, logger, fetchFn });
+  const integrations = createIntegrations({ downloadMedia, logger, env, askAI: aiRequester });
   const playYoutube = criarPlay(env, fetchFn, prefix + 'play');
   const responderVoz = criarVoz({
     env, logger, gerar: generateVoice,
-    perguntar: arg => integrations.ia({ arg, reply: resposta => resposta }, 'ia'),
+    perguntar: async arg => {
+      const viaIntegracoes = typeof integrations?.ia === 'function'
+        ? await integrations.ia({ arg, reply: resposta => resposta }, 'ia')
+        : null;
+      return viaIntegracoes || (await aiRequester(arg));
+    },
   });
 
   const declared = new Set(sections.flatMap(section => (section.commands || [])
@@ -653,7 +736,6 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     ...community.commands,
     rankgay: randomRank('rankgay'),
     ranklesbica: randomRank('ranklesbica'),
-    marcar: groupActionHandlers.marcar,
     automarcar: async ({ arg, settings, update, reply }) => {
       const parts = arg.trim().split(/\s+/);
       const mode = (parts[0] || '').toLowerCase();
@@ -801,6 +883,11 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
         hour < 5 ? 'Boa madrugada!' : hour < 12 ? 'Bom dia!' : hour < 18 ? 'Boa tarde!' : 'Boa noite!';
       return reply('💖 ' + greeting + ' Sou a Zumy.\n⌚ ' + parts.hour + ':' + parts.minute +
         '\n📅 ' + parts.day + '/' + parts.month + '/' + parts.year);
+    },
+    ia: async ({ arg, reply }) => {
+      if (!arg?.trim()) return reply(`Usa: *${prefix}ia sua pergunta*`);
+      const answer = await aiRequester(arg);
+      return reply(answer || 'Não consegui consultar a IA agora. Tenta novamente em instantes.');
     },
   };
   const limparAnterior = handlers.limpar;
@@ -1039,7 +1126,13 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
         mentions: members,
       });
     }
-    if (chamadaVoz && settings.autorepro !== false) return responderVoz.conversar(voz);
+    if (chamadaVoz && settings.autorepro !== false) {
+      const handled = await responderVoz.conversar(voz);
+      if (handled) return handled;
+      const directReply = await aiRequester(text);
+      if (directReply) return reply(directReply);
+      return reply('Não consegui consultar a IA agora. Tenta novamente em instantes.');
+    }
     if (!command && !msg.key.fromMe && settings.autodownload && /^https:\/\/\S+$/i.test(text)) {
       const url = URL.canParse(text) ? new URL(text) : null;
       if (url && ((url.origin === 'https://archive.org' && url.pathname.startsWith('/details/')) ||
@@ -1117,6 +1210,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     const context = {
       themeMark: (key, ids, title, sender = send) => community.themeMark(jid, key, ids, title, sender),
       sock, jid, arg, reply, send, meta, actor, senderIds, ownerJid, ownerLabel, menuInfo, isAdmin, botAdmin, commandKey: msg.key, target: targetMember?.id || target, targetMember, targetPhone, settings, quotedKey, source, voz,
+      askAI: aiRequester,
       members,
       admins: participants.filter(member => member.admin === 'admin' || member.admin === 'superadmin' ||
         member.isAdmin === true || member.isSuperAdmin === true).map(member => member.id).filter(Boolean),
