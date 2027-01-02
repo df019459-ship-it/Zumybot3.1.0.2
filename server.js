@@ -177,6 +177,100 @@ function unwrapMediaMessage(msg) {
   return inner ? { ...msg, message: inner } : msg;
 }
 
+async function callGeminiZumy(promptText, instruction) {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) return null;
+
+  const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: instruction }] },
+          contents: [{ role: 'user', parts: [{ text: String(promptText || '').slice(0, 3000) }] }],
+          generationConfig: { maxOutputTokens: 600, temperature: 0.7 },
+        }),
+        signal: AbortSignal.timeout(20000),
+      }
+    );
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      logger.warn({ status: res.status, message: data?.error?.message || 'erro' }, '[ZUMY GEMINI]');
+      return null;
+    }
+
+    const answer = (data?.candidates?.[0]?.content?.parts || [])
+      .map((part) => part.text || '')
+      .join('')
+      .trim();
+
+    return answer ? answer.slice(0, 4000) : null;
+  } catch (err) {
+    logger.warn({ err: err?.message || err }, '[ZUMY GEMINI FETCH]');
+    return null;
+  }
+}
+
+async function callGroqZumy(promptText, instruction) {
+  const groqKey = (process.env.GROQ_API_KEY || '').trim();
+  if (!groqKey) return null;
+
+  const model = (process.env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim();
+  try {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${groqKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: instruction },
+          { role: 'user', content: String(promptText || '').slice(0, 3000) },
+        ],
+        max_tokens: 600,
+        temperature: 0.7,
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      logger.warn({ status: res.status, message: data?.error?.message || 'erro' }, '[ZUMY GROQ]');
+      return null;
+    }
+
+    const answer = data?.choices?.[0]?.message?.content?.trim();
+    return answer ? answer.slice(0, 4000) : null;
+  } catch (err) {
+    logger.warn({ err: err?.message || err }, '[ZUMY GROQ FETCH]');
+    return null;
+  }
+}
+
+async function askZumyAI(
+  promptText,
+  instruction = 'Você é a Zumy, assistente amigável de grupos de namoro e amizade no WhatsApp. Responda em português brasileiro, curto e natural.'
+) {
+  const text = String(promptText || '').trim();
+  if (!text) return null;
+
+  const preferGroq = (process.env.AI_PROVIDER || '').trim().toLowerCase() === 'groq';
+  if (preferGroq) {
+    return (await callGroqZumy(text, instruction)) || (await callGeminiZumy(text, instruction));
+  }
+
+  return (await callGeminiZumy(text, instruction)) || (await callGroqZumy(text, instruction));
+}
+
 const limpeza = new Map();
 const limpando = new Set();
 const janelaLimpeza = 24 * 60 * 60_000;
@@ -238,7 +332,17 @@ const handleGroup = createGroupHandler({
   logger,
   env: process.env,
   getOwner: () => ownerSaved || defaultOwner,
-  downloadMedia: msg => downloadMediaMessage(unwrapMediaMessage(msg), 'buffer', {}),
+  askAI: askZumyAI,
+  downloadMedia: msg =>
+    downloadMediaMessage(unwrapMediaMessage(msg), 'buffer', {}, {
+      logger: sock?.logger || baileysLogger,
+      reuploadRequest: async (m) => {
+        if (typeof sock?.updateMediaMessage === 'function') {
+          return sock.updateMediaMessage(m);
+        }
+        return m;
+      },
+    }),
   restart: () => {
     if (shuttingDown) return;
     shuttingDown = true;
