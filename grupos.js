@@ -9,7 +9,8 @@ import { chamouZumy, criarVoz, estilosVoz } from './voz.js';
 import { createGroupSettings, extraAdmin, createCommunity, communityAdmin } from './config-grupo.js';
 import { createEconomy, patentForLevel } from './economia-patentes.js';
 import { createMediaCommands } from './midia-extra.js';
-import { createRentalManager } from './aluguel.js';
+import { createRentalManager, isRentalOwner, RENTAL_OWNER_JID } from './aluguel.js';
+import { createAdmAtivoManager } from './adm-ativo.js';
 
 let menuModule = originalMenu;
 try {
@@ -291,7 +292,8 @@ const flags = {
 };
 
 const ownerCommands = new Set([
-  'ativar', 'reiniciar', 'bloquear', 'desbloquear', 'broadcast', 'grupos', 'modoaluguel', 'liberar', 'liverar',
+  'ativar', 'reiniciar', 'bloquear', 'desbloquear', 'broadcast', 'grupos',
+  'modoaluguel', 'liberar', 'liverar', 'adm',
 ]);
 const adminCommands = new Set([
   'b', 'ban', 'kick', 'd', 'promover', 'rebaixar', 'grupo', 'abrirgp', 'fechargp',
@@ -512,6 +514,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
   const config = readSettings(folder);
   const economy = createEconomy(folder, env.BOT_TIMEZONE || 'America/Maceio');
   const rental = createRentalManager({ folder, timeZone: env.BOT_TIMEZONE || 'America/Maceio', logger });
+  const admAtivo = createAdmAtivoManager({ folder, timeZone: env.BOT_TIMEZONE || 'America/Maceio', logger });
   const mediaExtra = createMediaCommands({ downloadMedia, logger });
 
   const scheduleFmt = new Intl.DateTimeFormat('pt-BR', {
@@ -605,7 +608,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
 
   const declared = new Set(sections.flatMap(section => (section.commands || [])
     .filter(command => !command.startsWith('zoom ')).map(command => command.split(' ')[0])));
-  for (const extra of ['modoaluguel', 'aluguel', 'liberar', 'liverar', 'level', 'moedas', 'patente', 'ranklevel', 'rankgay', 'ranklesbica']) {
+  for (const extra of ['modoaluguel', 'aluguel', 'liberar', 'liverar', 'adm', 'level', 'moedas', 'patente', 'ranklevel', 'rankgay', 'ranklesbica']) {
     declared.add(extra);
   }
   const groupSettings = createGroupSettings({ config, integrations, known: declared, logger });
@@ -759,13 +762,61 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
           : '⛔ Marcação automática desativada.'
       );
     },
-    modoaluguel: async ({ arg, reply }) => {
+    adm: async ({ arg, sock, jid, meta, ownerJid, isOwner, senderIds, mentions, reply }) => {
+      const parts = String(arg || '').trim().split(/\s+/).filter(Boolean);
+      const sub = (parts[0] || 'status').toLowerCase();
+      const canManage = isOwner || isRentalOwner(senderIds);
+
+      if (sub === 'status') {
+        return reply(
+          `🛡️ *ADM Ativo:* ${admAtivo.isEnabled() ? 'ON' : 'OFF'}\n` +
+          `📨 *Destino encaminhamento:* ${admAtivo.getReportTarget(ownerJid || RENTAL_OWNER_JID)}\n` +
+          'Comandos do dono: `!adm on` | `!adm off` | `!adm checar` | `!adm add @user` | `!adm destino <jid>`'
+        );
+      }
+      if (!canManage) return reply('🔒 Apenas o dono responsável pelo bot (11 97015-7071) pode ativar ou gerenciar o *!adm*.');
+      if (sub === 'on' || sub === '1') {
+        await admAtivo.setEnabled(true);
+        return reply('✅ Sistema *ADM Ativo* ligado (modo informativo, sem remoção).');
+      }
+      if (sub === 'off' || sub === '0') {
+        await admAtivo.setEnabled(false);
+        return reply('⛔ Sistema *ADM Ativo* desligado.');
+      }
+      if (sub === 'add') {
+        const alvo = mentions[0] || parts[1];
+        if (!alvo) return reply('Marque o administrador: `!adm add @usuario`');
+        const lista = await admAtivo.addAdmin(alvo);
+        return reply(`✅ Admin adicionado à lista monitorada (${lista.length} no total).`);
+      }
+      if (sub === 'remover' || sub === 'del') {
+        const alvo = mentions[0] || parts[1];
+        if (!alvo) return reply('Marque o administrador: `!adm remover @usuario`');
+        const lista = await admAtivo.removeAdmin(alvo);
+        return reply(`🗑️ Admin removido da lista monitorada (${lista.length} restantes).`);
+      }
+      if (sub === 'destino') {
+        const destino = parts[1] || jid;
+        await admAtivo.setReportTarget(destino);
+        return reply(`📨 Encaminhamento do ADM Ativo definido para: ${destino}`);
+      }
+      if (sub === 'checar' || sub === 'planilha' || sub === 'lembrete') {
+        if (!admAtivo.isEnabled()) return reply('⚠️ O *ADM Ativo* está *OFF*. Ative com `!adm on`.');
+        await admAtivo.runGroupCheck({ sock, jid, meta, ownerJid: ownerJid || RENTAL_OWNER_JID, notifyAdmin: true });
+        return;
+      }
+      return reply('Use: `!adm on` | `!adm off` | `!adm status` | `!adm checar` | `!adm add @user` | `!adm destino <jid>`');
+    },
+    modoaluguel: async ({ arg, isOwner, senderIds, reply }) => {
       const cmd = arg.trim().toLowerCase();
       if (!cmd || cmd === 'status') {
         return reply(`Modo aluguel: *${rental.isEnabled() ? 'ON' : 'OFF'}*\n\n${rental.tabelaPlanosTexto()}`);
       }
       if (!['on', 'off', '1', '0'].includes(cmd)) {
         return reply('Usa !modoaluguel on | off | status');
+      }
+      if (!isOwner && !isRentalOwner(senderIds)) {
+        return reply('Ação exclusiva do dono responsável pelo aluguel (11 97015-7071).');
       }
       const enabled = cmd === 'on' || cmd === '1';
       await rental.setEnabled(enabled);
@@ -776,12 +827,13 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       arg: 'ativar ' + (context.arg || ''),
     }),
     liverar: context => handlers.liberar(context),
-    aluguel: async ({ arg, jid, meta, actor, ownerJid, isOwner, reply }) => {
+    aluguel: async ({ arg, jid, meta, actor, ownerJid, isOwner, senderIds, reply }) => {
       const parts = arg.trim().split(/\s+/).filter(Boolean);
       const sub = (parts[0] || 'planos').toLowerCase();
-      const days = Number(parts.find(p => ['15', '30', '60', '90'].includes(p)));
+      const days = Number(parts.find(p => ['30', '60', '90'].includes(p)));
       const targetJid = parts.find(p => p.endsWith('@g.us')) || jid;
       const subject = targetJid === jid ? meta?.subject : undefined;
+      const canActivate = isOwner || isRentalOwner(senderIds);
 
       if (sub === 'planos') return reply(rental.tabelaPlanosTexto());
       if (sub === 'status') {
@@ -793,7 +845,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       }
       if (['pix', 'gerarpix', 'renovar', 'renovacao', 'alterar', 'alteracao', 'mudar'].includes(sub)) {
         if (!days) {
-          return reply(`Selecione o plano (15, 30, 60 ou 90 dias).\nExemplo: *!aluguel ${sub} 30*\n\n${rental.tabelaPlanosTexto()}`);
+          return reply(`Selecione o plano (30, 60 ou 90 dias).\nExemplo: *!aluguel ${sub} 30*\n\n${rental.tabelaPlanosTexto()}`);
         }
         const action =
           ['renovar', 'renovacao'].includes(sub) ? 'renovacao'
@@ -803,7 +855,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
         return reply(rental.gerarMensagemPix({ action, days, subject }));
       }
       if (['cancelar', 'cancelamento'].includes(sub)) {
-        if (isOwner && parts.includes('confirmar')) {
+        if (canActivate && parts.includes('confirmar')) {
           const rec = await rental.setStatus(targetJid, 'cancelled');
           return reply(rec ? '⛔ Aluguel cancelado pelo dono.' : 'Grupo não encontrado.');
         }
@@ -817,7 +869,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
           `💬 ${rental.OWNER_WA_LINK}`
         );
       }
-      if (!isOwner) return reply('Ação exclusiva do dono do ZUMY.');
+      if (!canActivate) return reply('Ação exclusiva do dono responsável pelo aluguel (11 97015-7071).');
       if (sub === 'listar') {
         const all = rental.listGroups();
         if (!all.length) return reply('Nenhum grupo cadastrado no aluguel.');
@@ -827,13 +879,20 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       }
       if (sub === 'ativar' || sub === 'confirmar') {
         const chosenDays = days || rental.getGroup(targetJid)?.pendingPlanDays;
-        const rec = await rental.activatePlan({ jid: targetJid, days: chosenDays, subject, ownerJid });
-        if (!rec) return reply('Informe o plano (15, 30, 60 ou 90). Ex: !aluguel ativar 30');
+        const rec = await rental.activatePlan({
+          jid: targetJid,
+          days: chosenDays,
+          subject,
+          ownerJid: ownerJid || RENTAL_OWNER_JID,
+          actorIds: senderIds,
+        });
+        if (rec?.error === 'FORBIDDEN_OWNER') return reply('Ação exclusiva do dono responsável pelo aluguel (11 97015-7071).');
+        if (!rec) return reply('Informe o plano (30, 60 ou 90). Ex: !aluguel ativar 30');
         return reply(`✅ Aluguel ativado!\nPlano: ${rec.planDays} dias (R$ ${rec.planPrice},00)\nVencimento: ${rental.formatarVencimento(rec.expiresAt)}`);
       }
       if (sub === 'trocar') {
-        const rec = await rental.changePlan({ jid: targetJid, days, subject, ownerJid });
-        if (!rec) return reply('Informe o novo plano (15, 30, 60 ou 90). Ex: !aluguel trocar 60');
+        const rec = await rental.changePlan({ jid: targetJid, days, subject, ownerJid: ownerJid || RENTAL_OWNER_JID });
+        if (!rec) return reply('Informe o novo plano (30, 60 ou 90). Ex: !aluguel trocar 60');
         return reply(`🔄 Plano alterado para *${rec.planDays} dias (R$ ${rec.planPrice},00)*.\nVencimento mantido: ${rental.formatarVencimento(rec.expiresAt)}`);
       }
       if (sub === 'suspender') {
@@ -1108,7 +1167,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     if (command === 'meuid' || (ownerCommands.has(command) && !senderIds.includes(ownerJid))) {
       senderIds = await aliasesFor(senderIds);
     }
-    const isOwner = senderIds.includes(ownerJid) || Boolean(ownerLid && senderIds.includes(ownerLid));
+    const isOwner = senderIds.includes(ownerJid) || Boolean(ownerLid && senderIds.includes(ownerLid)) || isRentalOwner(senderIds);
     const isGroupOwner = [meta.owner, meta.ownerPn].some(id => id && senderIds.includes(normalizeJid(id)));
     const isAdmin = isOwner || isGroupOwner || ['admin', 'superadmin'].includes(sender?.admin) ||
       sender?.isAdmin === true || sender?.isSuperAdmin === true;
@@ -1148,13 +1207,13 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
     }
     const rentalCheck = rental.checkGroup(jid);
     const isRentalManage = ['modoaluguel', 'aluguel', 'liberar', 'liverar'].includes(command);
-    if (!rentalCheck.allowed && !isRentalManage && knownCommand) {
+    if (!rentalCheck.allowed && !isRentalManage && (knownCommand || chamadaVoz)) {
       const motivo =
         rentalCheck.reason === 'expired'
           ? '⏳ O aluguel deste grupo venceu.'
           : rentalCheck.reason === 'suspended' || rentalCheck.reason === 'cancelled'
             ? '⛔ O aluguel deste grupo está suspenso/cancelado.'
-            : '🔒 Este grupo ainda não tem aluguel ativo.';
+            : '🔒 Este grupo ainda não foi liberado no modo aluguel.';
       return reply(`${motivo}\n\n${rental.tabelaPlanosTexto()}`);
     }
     if (usaPrefixo && !knownCommand) {
@@ -1256,6 +1315,24 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
   const tickBackoff = new Map();
   let communityTickRunning = false;
 
+  async function runRentalReminders(sock, now = Date.now()) {
+    if (typeof rental.getGroupsDueForReminder !== 'function') return;
+    const dueGroups = rental.getGroupsDueForReminder(now);
+    for (const rec of dueGroups) {
+      try {
+        await sock.sendMessage(rec.jid, { text: rental.gerarMensagemLembrete(rec) });
+        if (rental.RENTAL_OWNER_JID) {
+          await sock.sendMessage(rental.RENTAL_OWNER_JID, {
+            text: `🔔 Lembrete enviado ao grupo ${rec.subject || rec.jid} (${rec.jid}) — vence em ${rental.formatarVencimento(rec.expiresAt)}.`,
+          }).catch(() => {});
+        }
+        await rental.markReminderSent(rec.jid, rec.expiresAt);
+      } catch (error) {
+        logger.warn({ jid: rec.jid, err: error?.message }, 'Falha ao enviar lembrete de aluguel');
+      }
+    }
+  }
+
   async function runAutoMark(sock) {
     const now = Date.now();
     for (const jid of config.ids()) {
@@ -1314,6 +1391,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
         const state = tickBackoff.get(jid);
         return !state || now >= state.until;
       });
+      await runRentalReminders(sock, now);
       await runAutoMark(sock);
       return await baseCommunityTick(sock, activeJids.length ? activeJids : undefined, ...args);
     } catch (error) {
