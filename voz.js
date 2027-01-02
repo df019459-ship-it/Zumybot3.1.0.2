@@ -212,6 +212,103 @@ async function lerJsonLimitado(response) {
   }
 }
 
+async function consultarGroqTexto(pergunta, consultar, env) {
+  const chaveGroq = env.GROQ_API_KEY?.trim();
+  if (!chaveGroq) return null;
+
+  const modelo = (
+    env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile'
+  );
+
+  const response = await consultar(
+    'https://api.groq.com/openai/v1/chat/completions',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${chaveGroq}`,
+      },
+      signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({
+        model: modelo,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Você é a Zumy, assistente amigável de grupos de WhatsApp. Responda em português brasileiro, curto e natural.',
+          },
+          {
+            role: 'user',
+            content: String(pergunta || '').slice(0, 2000),
+          },
+        ],
+        max_tokens: 350,
+        temperature: 0.7,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    throw erroVoz(
+      'GROQ_HTTP',
+      'O Groq recusou a consulta de texto.',
+      response.status
+    );
+  }
+
+  const dados = await response.json().catch(() => ({}));
+  const resposta = dados?.choices?.[0]?.message?.content?.trim();
+  return resposta ? resposta.slice(0, 1200) : null;
+}
+
+async function consultarGeminiTexto(pergunta, consultar, env) {
+  const chaveGemini = env.GEMINI_API_KEY?.trim();
+  if (!chaveGemini) return null;
+
+  const modelo = (
+    env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash'
+  ).replace(/^models\//, '');
+
+  const response = await consultar(
+    `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': chaveGemini,
+      },
+      signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: String(pergunta || '').slice(0, 2000) }],
+          },
+        ],
+        generationConfig: {
+          maxOutputTokens: 350,
+          temperature: 0.7,
+        },
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    throw erroVoz(
+      'GOOGLE_HTTP',
+      'O Google recusou a consulta de texto.',
+      response.status
+    );
+  }
+
+  const dados = await response.json().catch(() => ({}));
+  const resposta = (dados?.candidates?.[0]?.content?.parts || [])
+    .map(parte => parte.text || '')
+    .join('')
+    .trim();
+  return resposta ? resposta.slice(0, 1200) : null;
+}
+
 async function gerarAudio(
   texto,
   estilo,
@@ -527,6 +624,34 @@ export function criarVoz({
     );
   }
 
+  async function resolverTextoIA(pergunta) {
+    const preferGroq = (env.AI_PROVIDER || '').trim().toLowerCase() === 'groq';
+    const provedores = preferGroq
+      ? [
+          () => consultarGroqTexto(pergunta, consultar, env),
+          () => (typeof perguntar === 'function' ? perguntar(pergunta) : null),
+          () => consultarGeminiTexto(pergunta, consultar, env),
+        ]
+      : [
+          () => (typeof perguntar === 'function' ? perguntar(pergunta) : null),
+          () => consultarGeminiTexto(pergunta, consultar, env),
+          () => consultarGroqTexto(pergunta, consultar, env),
+        ];
+
+    for (const tentar of provedores) {
+      try {
+        const resposta = await tentar();
+        if (typeof resposta === 'string' && resposta.trim()) {
+          return resposta.trim();
+        }
+      } catch (erro) {
+        registrarErro(erro, 'Falha em um provedor de IA da Zumy');
+      }
+    }
+
+    return null;
+  }
+
   async function falar(contexto, texto) {
     const chave = env.GEMINI_API_KEY?.trim();
 
@@ -748,31 +873,16 @@ export function criarVoz({
 
         let resposta = pedido.resposta;
 
-        if (
-          !resposta &&
-          typeof perguntar === 'function'
-        ) {
-          try {
-            const resultado = await perguntar(
-              pedido.pergunta
-            );
-
-            if (typeof resultado === 'string') {
-              resposta = resultado.trim();
-            }
-          } catch (erro) {
-            registrarErro(
-              erro,
-              'Falha na consulta à IA da Zumy'
-            );
-          }
+        if (!resposta) {
+          resposta = await resolverTextoIA(pedido.pergunta);
         }
 
         const texto = resposta ||
           'Minha conexão com a inteligência artificial está indisponível agora.';
 
         if (
-          contexto.settings?.voiceEnabled === false
+          contexto.settings?.voiceEnabled === false ||
+          !env.GEMINI_API_KEY?.trim()
         ) {
           return contexto.reply(texto);
         }
