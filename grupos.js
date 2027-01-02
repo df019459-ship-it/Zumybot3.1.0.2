@@ -291,7 +291,7 @@ const flags = {
 };
 
 const ownerCommands = new Set([
-  'ativar', 'reiniciar', 'bloquear', 'desbloquear', 'broadcast', 'grupos', 'modoaluguel',
+  'ativar', 'reiniciar', 'bloquear', 'desbloquear', 'broadcast', 'grupos', 'modoaluguel', 'liberar', 'liverar',
 ]);
 const adminCommands = new Set([
   'b', 'ban', 'kick', 'd', 'promover', 'rebaixar', 'grupo', 'abrirgp', 'fechargp',
@@ -605,7 +605,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
 
   const declared = new Set(sections.flatMap(section => (section.commands || [])
     .filter(command => !command.startsWith('zoom ')).map(command => command.split(' ')[0])));
-  for (const extra of ['modoaluguel', 'aluguel', 'level', 'moedas', 'patente', 'ranklevel', 'rankgay', 'ranklesbica']) {
+  for (const extra of ['modoaluguel', 'aluguel', 'liberar', 'liverar', 'level', 'moedas', 'patente', 'ranklevel', 'rankgay', 'ranklesbica']) {
     declared.add(extra);
   }
   const groupSettings = createGroupSettings({ config, integrations, known: declared, logger });
@@ -771,6 +771,11 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       await rental.setEnabled(enabled);
       return reply(enabled ? '✅ Modo aluguel ativado.' : '⛔ Modo aluguel desativado.');
     },
+    liberar: context => handlers.aluguel({
+      ...context,
+      arg: 'ativar ' + (context.arg || ''),
+    }),
+    liverar: context => handlers.liberar(context),
     aluguel: async ({ arg, jid, meta, actor, ownerJid, isOwner, reply }) => {
       const parts = arg.trim().split(/\s+/).filter(Boolean);
       const sub = (parts[0] || 'planos').toLowerCase();
@@ -1142,7 +1147,7 @@ export function createGroupHandler({ folder, logger = console, downloadMedia, re
       }
     }
     const rentalCheck = rental.checkGroup(jid);
-    const isRentalManage = ['modoaluguel', 'aluguel'].includes(command);
+    const isRentalManage = ['modoaluguel', 'aluguel', 'liberar', 'liverar'].includes(command);
     if (!rentalCheck.allowed && !isRentalManage && knownCommand) {
       const motivo =
         rentalCheck.reason === 'expired'
